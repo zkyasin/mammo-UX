@@ -3,7 +3,7 @@
 /* Reading rooms are dark: the chrome stays dim so the image sets the contrast. */
 :root {
   color-scheme: dark;
-  --field: #040506;
+  --field: #000;
   --surface: #0f1114;
   --line: #24272d;
   --ink: #e7e9ec;

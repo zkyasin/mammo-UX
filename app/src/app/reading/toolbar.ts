@@ -1,29 +1,26 @@
-import { Component, computed, input, model, output } from '@angular/core';
+import { Component, input, model, output } from '@angular/core';
 
 import { Voi } from '../dicom/image';
+import { AimVariant } from '../motion/aim';
 import { ContrastVariant } from '../motion/gestures';
 import { Histogram } from './histogram';
 
-const VARIANTS: { id: ContrastVariant; label: string; hint: string }[] = [
-  {
-    id: 'slide',
-    label: 'Two-finger slide',
-    hint: 'Slide two fingers: up brightens, right adds contrast',
-  },
-  { id: 'thumb', label: 'Thumb hold', hint: 'Hold the button and drag one finger on the image' },
-  {
-    id: 'tap',
-    label: 'Two-finger tap',
-    hint: 'Tap the tissue with two fingers to fit the window to it',
-  },
+const CONTRAST: { id: ContrastVariant; label: string }[] = [
+  { id: 'slide', label: 'Slide' },
+  { id: 'thumb', label: 'Thumb' },
+  { id: 'tap', label: 'Tap' },
+];
+const AIM: { id: AimVariant; label: string }[] = [
+  { id: 'loupe', label: 'Loupe' },
+  { id: 'direct', label: 'Direct' },
 ];
 
-/** The window of the study, the histogram to set it by hand, and the touch variant in use. */
+/** The window and its histogram, and the interaction variants in use. */
 @Component({
-  selector: 'app-contrast-bar',
+  selector: 'app-toolbar',
   imports: [Histogram],
   template: `
-    @if (variant() === 'thumb') {
+    @if (contrast() === 'thumb') {
       <button
         type="button"
         class="thumb"
@@ -42,20 +39,39 @@ const VARIANTS: { id: ContrastVariant; label: string; hint: string }[] = [
     />
     <output>L {{ round(voi().center) }} · W {{ round(voi().width) }}</output>
     <button type="button" (click)="restore.emit()">Reset</button>
-    <span class="hint">{{ hint() }}</span>
-    <div class="variants" role="group" aria-label="Contrast gesture">
-      @for (v of variants; track v.id) {
-        <button type="button" [attr.aria-pressed]="variant() === v.id" (click)="variant.set(v.id)">
+    <span class="spacer"></span>
+    <div role="group" aria-label="Contrast gesture">
+      <span class="name">Contrast</span>
+      @for (v of contrasts; track v.id) {
+        <button
+          type="button"
+          [attr.aria-pressed]="contrast() === v.id"
+          (click)="contrast.set(v.id)"
+        >
           {{ v.label }}
         </button>
       }
     </div>
+    <div role="group" aria-label="Aiming">
+      <span class="name">Aim</span>
+      @for (v of aims; track v.id) {
+        <button type="button" [attr.aria-pressed]="aim() === v.id" (click)="aim.set(v.id)">
+          {{ v.label }}
+        </button>
+      }
+      <button type="button" [attr.aria-pressed]="magnet()" (click)="magnet.set(!magnet())">
+        Magnet
+      </button>
+    </div>
+    <button type="button" [attr.aria-pressed]="findings()" (click)="findings.set(!findings())">
+      Findings
+    </button>
   `,
   styles: `
     :host {
       display: flex;
       align-items: center;
-      gap: 16px;
+      gap: 12px;
       height: 64px;
       padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
       background: var(--surface);
@@ -63,23 +79,27 @@ const VARIANTS: { id: ContrastVariant; label: string; hint: string }[] = [
       font-size: 13px;
     }
     app-histogram {
-      width: 200px;
+      width: 160px;
       height: 40px;
     }
     output {
-      min-width: 110px;
+      min-width: 104px;
     }
-    .hint {
+    .spacer {
       flex: 1;
-      color: var(--muted);
     }
-    .variants {
+    [role='group'] {
       display: flex;
-      gap: 4px;
+      align-items: center;
+      gap: 2px;
+    }
+    .name {
+      margin-right: 6px;
+      color: var(--muted);
     }
     button {
       height: 32px;
-      padding: 0 12px;
+      padding: 0 10px;
       border: 0;
       border-radius: 6px;
       background: none;
@@ -102,20 +122,24 @@ const VARIANTS: { id: ContrastVariant; label: string; hint: string }[] = [
     }
   `,
 })
-export class ContrastBar {
+export class Toolbar {
   readonly voi = input.required<Voi>();
   readonly counts = input.required<Uint32Array>();
   readonly max = input.required<number>();
-  readonly variant = model.required<ContrastVariant>();
+  readonly contrast = model.required<ContrastVariant>();
+  readonly aim = model.required<AimVariant>();
+  readonly magnet = model.required<boolean>();
+  /** Whether to show the Duke annotations. */
+  readonly findings = model.required<boolean>();
   readonly voiChange = output<{ center: number; width: number }>();
   /** Back to the window of the header. */
   readonly restore = output();
   /** Whether the thumb holds the button, for the thumb variant. */
   readonly thumb = output<boolean>();
 
-  protected readonly variants = VARIANTS;
+  protected readonly contrasts = CONTRAST;
+  protected readonly aims = AIM;
   protected readonly round = Math.round;
-  protected readonly hint = computed(() => VARIANTS.find((v) => v.id === this.variant())!.hint);
 
   protected hold(event: PointerEvent, held: boolean): void {
     if (held) (event.currentTarget as Element).setPointerCapture(event.pointerId);

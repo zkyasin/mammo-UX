@@ -1,0 +1,26 @@
+@import '@fontsource-variable/geist';
+
+/* Reading rooms are dark: the chrome stays dim so the image sets the contrast. */
+:root {
+  color-scheme: dark;
+  --field: #040506;
+  --surface: #0f1114;
+  --line: #24272d;
+  --ink: #e7e9ec;
+  --muted: #8a9099;
+  --accent: #ff5a1f;
+  font-family: 'Geist Variable', system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--field);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}

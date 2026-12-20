@@ -44,3 +44,38 @@ export function windowOf(
   const high = values[Math.ceil(values.length * 0.98) - 1];
   return { center: (low + high) / 2, width: Math.max(2, high - low) };
 }
+
+/**
+ * The center of the brightest 3 x 3 neighbourhood within `radius` pixels of (x, y), in a frame
+ * `columns` wide and `rows` high: where a calcification or a dense spot near the point is. Ties
+ * go to the spot nearest the point, so flat tissue leaves the point where it was.
+ */
+export function brightest(
+  pixels: Uint16Array,
+  columns: number,
+  rows: number,
+  x: number,
+  y: number,
+  radius: number,
+): { x: number; y: number } {
+  const [cx, cy] = [Math.floor(x), Math.floor(y)];
+  let best = { x, y };
+  let top = -1;
+  let nearest = Infinity;
+  const r = Math.ceil(radius);
+  for (let j = cy - r; j <= cy + r; j++) {
+    for (let i = cx - r; i <= cx + r; i++) {
+      const d = (i - cx) ** 2 + (j - cy) ** 2;
+      if (d > radius ** 2) continue;
+      if (i < 1 || j < 1 || i >= columns - 1 || j >= rows - 1) continue;
+      let sum = 0;
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) sum += pixels[(j + dj) * columns + i + di];
+      }
+      if (sum > top || (sum === top && d < nearest)) {
+        [top, nearest, best] = [sum, d, { x: i + 0.5, y: j + 0.5 }];
+      }
+    }
+  }
+  return best;
+}

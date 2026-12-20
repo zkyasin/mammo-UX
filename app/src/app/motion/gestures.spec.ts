@@ -1,12 +1,24 @@
 import { Camera } from './camera';
 import { ContrastVariant, Gestures } from './gestures';
 
-const setup = (variant: ContrastVariant = 'slide') => {
+const setup = (variant: ContrastVariant = 'slide', proposal = false) => {
   const camera = { manipulate: vi.fn(), release: vi.fn(), toggleOnePixel: vi.fn() };
-  const contrast = { adjust: vi.fn(), fit: vi.fn() };
-  const gestures = new Gestures(() => camera as unknown as Camera, contrast);
+  const on = {
+    hit: () => camera as unknown as Camera,
+    adjustContrast: vi.fn(),
+    fitContrast: vi.fn(),
+    aim: vi.fn(() => true),
+    moveAim: vi.fn(),
+    twistAim: vi.fn(),
+    releaseAim: vi.fn(),
+    cancelAim: vi.fn(),
+    onProposal: vi.fn(() => proposal),
+    confirm: vi.fn(),
+    changed: vi.fn(),
+  };
+  const gestures = new Gestures(on);
   gestures.variant = variant;
-  return { camera, contrast, gestures };
+  return { camera, contrast: { adjust: on.adjustContrast, fit: on.fitContrast }, on, gestures };
 };
 
 describe('Gestures', () => {
@@ -65,6 +77,53 @@ describe('Gestures', () => {
     expect(contrast.adjust).toHaveBeenCalledWith({ x: 0, y: 3 });
     gestures.up(1, { x: 0, y: 3 }, 20);
     expect(camera.release).not.toHaveBeenCalled();
+  });
+
+  it('aims after a long press, follows the finger and proposes on lift', () => {
+    vi.useFakeTimers();
+    const { camera, on, gestures } = setup();
+    gestures.down(1, { x: 10, y: 10 }, 0);
+    vi.advanceTimersByTime(350);
+    expect(on.aim).toHaveBeenCalledWith({ x: 10, y: 10 }, false);
+    gestures.move(1, { x: 30, y: 10 }, 400);
+    expect(on.moveAim).toHaveBeenLastCalledWith({ x: 30, y: 10 });
+    gestures.up(1, { x: 30, y: 10 }, 500);
+    expect(on.releaseAim).toHaveBeenCalledWith(500);
+    expect(camera.manipulate).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('magnifies the loupe when a second finger turns clockwise around the first', () => {
+    vi.useFakeTimers();
+    const { on, gestures } = setup();
+    gestures.down(1, { x: 0, y: 0 }, 0);
+    vi.advanceTimersByTime(350);
+    gestures.down(2, { x: 100, y: 0 }, 400);
+    gestures.move(2, { x: 0, y: 100 }, 450);
+    expect(on.twistAim).toHaveBeenCalledWith(Math.PI / 2);
+    vi.useRealTimers();
+  });
+
+  it('lets a pen aim while a finger pans', () => {
+    const { camera, on, gestures } = setup();
+    gestures.down(1, { x: 0, y: 0 }, 0);
+    gestures.down(9, { x: 50, y: 50 }, 5, 0, true);
+    gestures.move(1, { x: 20, y: 0 }, 10);
+    gestures.move(9, { x: 55, y: 50 }, 12);
+    gestures.up(9, { x: 55, y: 50 }, 20);
+    expect(camera.manipulate).toHaveBeenCalled();
+    expect(on.moveAim).toHaveBeenCalledWith({ x: 55, y: 50 });
+    expect(on.releaseAim).toHaveBeenCalledWith(20);
+  });
+
+  it('confirms a proposed target with a slide that starts on it', () => {
+    const { camera, on, gestures } = setup('slide', true);
+    gestures.down(1, { x: 0, y: 0 }, 0);
+    gestures.move(1, { x: 20, y: 0 }, 10);
+    expect(on.confirm).not.toHaveBeenCalled();
+    gestures.move(1, { x: 45, y: 0 }, 20);
+    expect(on.confirm).toHaveBeenCalledWith(20);
+    expect(camera.manipulate).not.toHaveBeenCalled();
   });
 
   it('toggles one pixel per device pixel on a double tap', () => {

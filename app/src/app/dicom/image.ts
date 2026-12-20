@@ -3,6 +3,13 @@ import { DataSet, Header, Tag } from './reader';
 const VOI_FUNCTIONS = ['LINEAR', 'LINEAR_EXACT', 'SIGMOID'] as const;
 export type VoiFunction = (typeof VOI_FUNCTIONS)[number];
 
+/** A VOI window: which modality values span the display's gray levels, and how. */
+export interface Voi {
+  readonly center: number;
+  readonly width: number;
+  readonly fn: VoiFunction;
+}
+
 /** What the viewer needs to know about a grayscale multi-frame image. */
 export interface ImageInfo {
   readonly sopInstanceUid: string;
@@ -13,7 +20,7 @@ export interface ImageInfo {
   /** MONOCHROME1 shows the lowest value as white. */
   readonly inverted: boolean;
   readonly rescale: { readonly slope: number; readonly intercept: number };
-  readonly window?: { readonly center: number; readonly width: number; readonly fn: VoiFunction };
+  readonly window?: Voi;
 }
 
 /** Byte range of one compressed frame in the file, item header included. */
@@ -95,11 +102,19 @@ export function describe({ dataSet: ds, transferSyntax, fragments }: Header): {
   };
 }
 
-function voiWindow(voi: DataSet): ImageInfo['window'] {
+function voiWindow(voi: DataSet): Voi | undefined {
   const center = voi.number(T.windowCenter);
   const width = voi.number(T.windowWidth);
   const fn = voi.text(T.voiFunction) || 'LINEAR';
   if (center === undefined || width === undefined) return undefined;
   if (!VOI_FUNCTIONS.includes(fn as VoiFunction)) throw new Error(`Unknown VOI function ${fn}`);
   return { center, width, fn: fn as VoiFunction };
+}
+
+/** The window of the header, or one that spans every value the pixels can hold. */
+export function defaultVoi(info: ImageInfo): Voi {
+  if (info.window) return info.window;
+  const { slope, intercept } = info.rescale;
+  const high = ((1 << info.bitsStored) - 1) * slope + intercept;
+  return { center: (intercept + high + 1) / 2, width: high - intercept + 1, fn: 'LINEAR' };
 }

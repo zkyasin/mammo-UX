@@ -25,7 +25,15 @@
                 "input": "public"
               }
             ],
-            "styles": ["src/styles.css"]
+            "styles": ["src/styles.css"],
+            "webWorkerTsConfig": "tsconfig.worker.json",
+            "allowedCommonJsDependencies": ["@cornerstonejs/codec-openjph"],
+            "externalDependencies": ["fs", "path"],
+            "loader": {
+              ".wasm": "binary",
+              ".dcm": "binary",
+              ".u16": "binary"
+            }
           },
           "configurations": {
             "production": {

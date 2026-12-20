@@ -1,4 +1,4 @@
-"""pinpoint-data build OUT | pinpoint-data publish OUT REPO"""
+"""pinpoint-data build OUT | publish OUT REPO | fixture SOURCE OUT"""
 
 import argparse
 import json
@@ -38,6 +38,21 @@ def build(out: Path, cache: Path) -> None:
     shutil.copy(CARD, out / "README.md")
 
 
+def fixture(source: Path, out: Path) -> None:
+    """Cut a small real volume out of `source` for the viewer's tests: three central frames of the
+    breast, 48 x 64 pixels, transcoded like the cases, next to the pixels pydicom decodes from the
+    source file as the reference."""
+    ds = pydicom.dcmread(source)
+    pixels = dicom.frames(ds)
+    box = breast_box(pixels)
+    z, y, x = len(pixels) // 2, box.y + box.height // 2, box.x + box.width // 2
+    crop = np.ascontiguousarray(pixels[z - 1 : z + 2, y - 24 : y + 24, x - 32 : x + 32])
+    ds.NumberOfFrames, ds.Rows, ds.Columns = crop.shape
+    ds.PerFrameFunctionalGroupsSequence = ds.PerFrameFunctionalGroupsSequence[z - 1 : z + 2]
+    dicom.transcode(ds, crop, out / "fixture.dcm")
+    crop.astype("<u2").tofile(out / "fixture.u16")
+
+
 def publish(out: Path, repo: str) -> None:
     HfApi().upload_folder(repo_id=repo, repo_type="dataset", folder_path=out)
 
@@ -51,8 +66,13 @@ def main() -> None:
     p = commands.add_parser("publish", help="upload a built folder to a Hugging Face dataset")
     p.add_argument("out", type=Path)
     p.add_argument("repo")
+    f = commands.add_parser("fixture", help="write a small test volume and its reference pixels")
+    f.add_argument("source", type=Path)
+    f.add_argument("out", type=Path)
     args = parser.parse_args()
     if args.command == "build":
         build(args.out, args.cache)
-    else:
+    elif args.command == "publish":
         publish(args.out, args.repo)
+    else:
+        fixture(args.source, args.out)

@@ -127,8 +127,10 @@ export class Renderer {
   /** Size the canvas to its box in device pixels and draw the layers. */
   draw(layers: readonly Layer[], width: number, height: number, dpr: number): void {
     const gl = this.gl;
-    this.canvas.width = Math.round(width * dpr);
-    this.canvas.height = Math.round(height * dpr);
+    const [w, h] = [Math.round(width * dpr), Math.round(height * dpr)];
+    // Resizing clears the canvas and reallocates it: only when the size changes.
+    if (this.canvas.width !== w || this.canvas.height !== h)
+      [this.canvas.width, this.canvas.height] = [w, h];
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0, 0, 0, 1); // --field

@@ -11,6 +11,8 @@ export interface Layer {
   /** From the stored pixels of the frame to the screen. */
   readonly transform: Transform;
   readonly voi: Voi;
+  /** Draw only inside this circle, in CSS pixels: the loupe. */
+  readonly circle?: { readonly x: number; readonly y: number; readonly r: number };
 }
 
 export interface ImageTexture {
@@ -45,6 +47,7 @@ uniform vec2 rescale;        // slope, intercept
 uniform vec2 window;         // center, width
 uniform int voiFunction;
 uniform bool inverted;
+uniform vec3 circle;         // center and radius in device pixels; no mask when the radius is 0
 out vec4 color;
 
 float voi(float x) {
@@ -56,6 +59,7 @@ float voi(float x) {
 
 void main() {
   vec2 screen = vec2(gl_FragCoord.x, canvasHeight - gl_FragCoord.y);
+  if (circle.z > 0.0 && distance(screen, circle.xy) > circle.z) discard;
   vec2 p = screen * screenToImage.xy + screenToImage.zw;
   ivec2 size = textureSize(image, 0);
   if (p.x < 0.0 || p.y < 0.0 || p.x >= float(size.x) || p.y >= float(size.y)) discard;
@@ -92,6 +96,7 @@ export class Renderer {
         'window',
         'voiFunction',
         'inverted',
+        'circle',
       ].map((name) => [name, gl.getUniformLocation(this.program, name)]),
     );
     gl.bindVertexArray(gl.createVertexArray());
@@ -141,7 +146,7 @@ export class Renderer {
     gl.enable(gl.SCISSOR_TEST);
     gl.uniform1i(this.uniforms['image'], 0);
     gl.uniform1f(this.uniforms['canvasHeight'], this.canvas.height);
-    for (const { texture, info, cell, transform: t, voi } of layers) {
+    for (const { texture, info, cell, transform: t, voi, circle } of layers) {
       gl.scissor(
         Math.round(cell.x * dpr),
         Math.round(this.canvas.height - (cell.y + cell.height) * dpr),
@@ -159,6 +164,12 @@ export class Renderer {
       gl.uniform2f(this.uniforms['window'], voi.center, voi.width);
       gl.uniform1i(this.uniforms['voiFunction'], VOI_FUNCTIONS[voi.fn]);
       gl.uniform1i(this.uniforms['inverted'], info.inverted ? 1 : 0);
+      gl.uniform3f(
+        this.uniforms['circle'],
+        (circle?.x ?? 0) * dpr,
+        (circle?.y ?? 0) * dpr,
+        (circle?.r ?? 0) * dpr,
+      );
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture.texture);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -1,5 +1,5 @@
 import { Frame } from '../dicom/decode';
-import { ImageInfo } from '../dicom/image';
+import { ImageInfo, Voi } from '../dicom/image';
 import { Box } from '../dataset';
 import { Transform } from '../reading/layout';
 
@@ -10,6 +10,7 @@ export interface Layer {
   readonly cell: Box;
   /** From the stored pixels of the frame to the screen. */
   readonly transform: Transform;
+  readonly voi: Voi;
 }
 
 export interface ImageTexture {
@@ -140,8 +141,7 @@ export class Renderer {
     gl.enable(gl.SCISSOR_TEST);
     gl.uniform1i(this.uniforms['image'], 0);
     gl.uniform1f(this.uniforms['canvasHeight'], this.canvas.height);
-    for (const { texture, info, cell, transform: t } of layers) {
-      const window = info.window ?? fullRange(info);
+    for (const { texture, info, cell, transform: t, voi } of layers) {
       gl.scissor(
         Math.round(cell.x * dpr),
         Math.round(this.canvas.height - (cell.y + cell.height) * dpr),
@@ -156,21 +156,14 @@ export class Renderer {
         -t.ty / t.sy,
       );
       gl.uniform2f(this.uniforms['rescale'], info.rescale.slope, info.rescale.intercept);
-      gl.uniform2f(this.uniforms['window'], window.center, window.width);
-      gl.uniform1i(this.uniforms['voiFunction'], VOI_FUNCTIONS[window.fn]);
+      gl.uniform2f(this.uniforms['window'], voi.center, voi.width);
+      gl.uniform1i(this.uniforms['voiFunction'], VOI_FUNCTIONS[voi.fn]);
       gl.uniform1i(this.uniforms['inverted'], info.inverted ? 1 : 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture.texture);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
   }
-}
-
-/** Without a window in the header, show every value the pixels can hold. */
-function fullRange(info: ImageInfo): NonNullable<ImageInfo['window']> {
-  const low = info.rescale.intercept;
-  const high = ((1 << info.bitsStored) - 1) * info.rescale.slope + info.rescale.intercept;
-  return { center: (low + high + 1) / 2, width: high - low + 1, fn: 'LINEAR' };
 }
 
 function link(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram {

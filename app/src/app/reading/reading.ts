@@ -14,20 +14,29 @@ import {
 
 import { Box, CaseView, Dataset, Study } from '../dataset';
 import { Decoder } from '../dicom/decoder';
-import { ImageInfo } from '../dicom/image';
+import { defaultVoi, ImageInfo, Voi } from '../dicom/image';
 import { openImage } from '../dicom/source';
 import { Camera, Point } from '../motion/camera';
-import { Gestures } from '../motion/gestures';
+import { Contrast } from '../motion/contrast';
+import { ContrastVariant, Gestures } from '../motion/gestures';
 import { Loop } from '../render/loop';
 import { Perf } from '../render/perf';
 import { ImageTexture, Layer, Renderer } from '../render/renderer';
+import { ContrastBar } from './contrast-bar';
 import { Area, hang, Transform } from './layout';
+import { histogram, windowOf } from './stats';
 
 interface Loaded {
   readonly view: CaseView;
   readonly info: ImageInfo;
   readonly texture: ImageTexture;
+  /** The decoded frame, kept for statistics. */
+  readonly pixels: Uint16Array;
+  readonly counts: Uint32Array;
 }
+
+/** A fitted window looks at the tissue within this distance of the fingers, in CSS pixels. */
+const FIT_RADIUS = 40;
 
 const origin: Point = { x: 0, y: 0 };
 
@@ -51,31 +60,47 @@ const KEYS: Record<string, (camera: Camera) => void> = {
  */
 @Component({
   selector: 'app-reading',
+  imports: [ContrastBar],
   template: `
-    <canvas #canvas tabindex="0" role="img" [attr.aria-label]="description()"></canvas>
-    @for (label of labels(); track label.text) {
-      <span
-        class="label"
-        [class.outer-right]="label.right"
-        [style.left.px]="label.x"
-        [style.top.px]="label.y"
-      >
-        {{ label.text }}
-      </span>
-    }
-    @if (perf(); as p) {
-      <output class="perf">{{ p.fps }} fps · p95 {{ p.p95.toFixed(1) }} ms</output>
-    }
-    @if (error(); as message) {
-      <p class="status">{{ message }}</p>
-    } @else if (loaded().length < study().views.length) {
-      <p class="status">Loading {{ study().id }}</p>
-    }
+    <div class="stage" #stage>
+      <canvas #canvas tabindex="0" role="img" [attr.aria-label]="description()"></canvas>
+      @for (label of labels(); track label.text) {
+        <span
+          class="label"
+          [class.outer-right]="label.right"
+          [style.left.px]="label.x"
+          [style.top.px]="label.y"
+        >
+          {{ label.text }}
+        </span>
+      }
+      @if (perf(); as p) {
+        <output class="perf">{{ p.fps }} fps · p95 {{ p.p95.toFixed(1) }} ms</output>
+      }
+      @if (error(); as message) {
+        <p class="status">{{ message }}</p>
+      } @else if (loaded().length < study().views.length) {
+        <p class="status">Loading {{ study().id }}</p>
+      }
+    </div>
+    <app-contrast-bar
+      [voi]="voi()"
+      [counts]="counts()"
+      [max]="max()"
+      [(variant)]="variant"
+      (voiChange)="setWindow($event)"
+      (restore)="resetWindow()"
+      (thumb)="gestures.thumb = $event"
+    />
   `,
   styles: `
     :host {
+      display: grid;
+      grid-template-rows: 1fr auto;
+      min-height: 0;
+    }
+    .stage {
       position: relative;
-      display: block;
       overflow: hidden;
     }
     canvas {
@@ -121,17 +146,32 @@ export class Reading {
 
   private readonly dataset = inject(Dataset);
   private readonly decoder = inject(Decoder);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly stage = viewChild.required<ElementRef<HTMLElement>>('stage');
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
   private renderer?: Renderer;
   private readonly loop = new Loop((dt) => this.frame(dt));
   private readonly meter = new Perf();
-  private readonly gestures = new Gestures((point) => this.hit(point));
+  private readonly contrast = new Contrast();
+  protected readonly gestures = new Gestures((point) => this.hit(point), {
+    adjust: (delta) => this.adjustWindow(delta),
+    fit: (point) => this.fitWindow(point),
+  });
 
   private readonly area = signal<Area>({ width: 0, height: 0 });
   protected readonly loaded = signal<readonly Loaded[]>([]);
   protected readonly error = signal('');
   protected readonly perf = signal<{ fps: number; p95: number } | undefined>(undefined);
+  protected readonly variant = signal<ContrastVariant>('slide');
+  /** The window drawn last, for the controls. */
+  protected readonly voi = signal<Voi>({ center: 0, width: 1, fn: 'LINEAR' });
+
+  /** The histogram of every loaded view, and the range of stored values. */
+  protected readonly counts = computed(() => {
+    const total = new Uint32Array(256);
+    for (const { counts } of this.loaded()) counts.forEach((count, i) => (total[i] += count));
+    return total;
+  });
+  protected readonly max = computed(() => 1 << (this.loaded()[0]?.info.bitsStored ?? 16));
 
   /** One camera per view of the study, reset when the layout changes. */
   private readonly cameras = computed(() => {
@@ -179,13 +219,17 @@ export class Reading {
       const { width, height } = entry.contentRect;
       this.area.set({ width, height });
     });
-    resize.observe(this.host);
     destroyRef.onDestroy(() => {
       resize.disconnect();
       this.loop.stop();
     });
 
-    afterNextRender(() => this.listen(this.canvas().nativeElement, destroyRef));
+    afterNextRender(() => {
+      resize.observe(this.stage().nativeElement);
+      this.listen(this.canvas().nativeElement, destroyRef);
+    });
+
+    effect(() => (this.gestures.variant = this.variant()));
 
     effect((onCleanup) => {
       const study = this.study();
@@ -212,6 +256,9 @@ export class Reading {
   private frame(dt: number): boolean {
     const cameras = this.cameras();
     cameras.forEach((camera) => camera.step(dt));
+    this.contrast.step(dt);
+    const voi = this.contrast.value;
+    this.voi.set(voi);
     const layers = this.loaded().flatMap(({ view, info, texture }): Layer[] => {
       const camera = cameras[this.study().views.indexOf(view)];
       if (!camera) return [];
@@ -222,6 +269,7 @@ export class Reading {
           info,
           cell: camera.placement.cell,
           transform: view.rotate180 ? rotated(t, info) : t,
+          voi,
         },
       ];
     });
@@ -231,7 +279,49 @@ export class Reading {
       this.renderer.draw(layers, width, height, devicePixelRatio);
       this.meter.record(start, performance.now() - start);
     }
-    return cameras.some((camera) => camera.moving);
+    return this.contrast.moving || cameras.some((camera) => camera.moving);
+  }
+
+  protected setWindow(window: { center: number; width: number }): void {
+    this.contrast.set({ ...window, fn: this.contrast.value.fn });
+    this.loop.invalidate();
+  }
+
+  protected resetWindow(): void {
+    const first = this.loaded()[0];
+    if (first) this.contrast.animateTo(defaultVoi(first.info));
+    this.loop.invalidate();
+  }
+
+  /** Up brightens (lowers the level), right adds contrast (narrows the window). */
+  private adjustWindow(delta: Point): void {
+    this.contrast.adjust((delta.y * this.max()) / 600, Math.exp(-delta.x / 200));
+  }
+
+  /** Fit the window to the tissue around a point of a view. */
+  private fitWindow(point: Point): void {
+    const camera = this.hit(point);
+    const loaded = this.loaded().find(
+      ({ view }) => this.cameras()[this.study().views.indexOf(view)] === camera,
+    );
+    if (!camera || !loaded) return;
+    const { info, pixels, view } = loaded;
+    const t = camera.transform;
+    const r = FIT_RADIUS / t.sx;
+    let [x, y] = [(point.x - t.tx) / t.sx, (point.y - t.ty) / t.sy];
+    if (view.rotate180) [x, y] = [info.columns - x, info.rows - y];
+    const [x0, y0] = [Math.max(0, Math.round(x - r)), Math.max(0, Math.round(y - r))];
+    const [x1, y1] = [
+      Math.min(info.columns, Math.round(x + r)),
+      Math.min(info.rows, Math.round(y + r)),
+    ];
+    const window = windowOf(pixels, info.columns, {
+      x: x0,
+      y: y0,
+      width: x1 - x0,
+      height: y1 - y0,
+    });
+    if (window) this.contrast.animateTo(window);
   }
 
   private hit(point: Point): Camera | undefined {
@@ -260,8 +350,9 @@ export class Reading {
 
     on('pointerdown', (e) => {
       canvas.setPointerCapture(e.pointerId);
-      this.gestures.down(e.pointerId, point(e), e.timeStamp);
+      this.gestures.down(e.pointerId, point(e), e.timeStamp, e.button);
     });
+    on('contextmenu', (e) => e.preventDefault());
     on('pointermove', (e) => this.gestures.move(e.pointerId, point(e), e.timeStamp));
     on('pointerup', (e) => this.gestures.up(e.pointerId, point(e), e.timeStamp));
     on('pointercancel', (e) => this.gestures.cancel(e.pointerId, e.timeStamp));
@@ -278,6 +369,7 @@ export class Reading {
     });
     on('keydown', (e) => {
       if (e.key === 'p') return this.togglePerf();
+      if (e.key === 'r') return this.resetWindow();
       const command = KEYS[e.key];
       const camera = this.active();
       if (!command || !camera) return;
@@ -306,7 +398,13 @@ export class Reading {
       if (stale()) return;
       this.renderer ??= new Renderer(this.canvas().nativeElement);
       const texture = this.renderer.upload(frame);
-      this.loaded.update((loaded) => [...loaded, { view, info: image.info, texture }]);
+      const { info } = image;
+      const counts = histogram(frame.pixels, info.columns, view.crop, info.bitsStored);
+      if (!this.loaded().length) this.contrast.set(defaultVoi(info));
+      this.loaded.update((loaded) => [
+        ...loaded,
+        { view, info, texture, pixels: frame.pixels, counts },
+      ]);
     } catch (error) {
       if (!stale()) this.error.set(`Could not show ${view.view.toUpperCase()}: ${error}`);
     }

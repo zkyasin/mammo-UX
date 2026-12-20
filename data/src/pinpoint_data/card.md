@@ -19,8 +19,8 @@ Duke Breast Cancer Screening DBT collection, apart from the encoding.
 - `<study>/<view>.dcm`: one Breast Tomosynthesis Image per view (Hologic Selenia Dimensions, 10-bit).
   The source files used lossless JPEG 2000. Here every frame is re-encoded as lossless HTJ2K in
   resolution-first order (transfer syntax 1.2.840.10008.1.2.4.202), with an extended offset table so
-  that a single frame can be fetched with an HTTP range request. Pixels and all other attributes
-  are identical to the source.
+  that a single frame can be fetched with an HTTP range request. Pixel values and all other data
+  elements are identical to the source; only the encoding and the file meta information differ.
 - `manifest.json`: for each view, what the headers do not say.
   - `view`, `laterality`, `position`: the Duke view code. Some headers carry a wrong laterality;
     the Duke tables are the reference.

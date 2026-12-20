@@ -15,6 +15,7 @@
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
+    "@cornerstonejs/codec-openjph": "^2.4.12",
     "@fontsource-variable/geist": "^5.3.1",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"

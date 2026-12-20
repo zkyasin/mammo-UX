@@ -1,4 +1,4 @@
-import { histogram, windowOf } from './stats';
+import { brightest, histogram, windowOf } from './stats';
 
 // A 4 x 2 frame: a background column, then values 100 to 600.
 const pixels = Uint16Array.from([0, 100, 200, 300, 0, 400, 500, 600]);
@@ -19,5 +19,31 @@ describe('windowOf', () => {
 
   it('has nothing to say about background', () => {
     expect(windowOf(pixels, 4, { x: 0, y: 0, width: 1, height: 2 })).toBeUndefined();
+  });
+});
+
+describe('brightest', () => {
+  it('finds the brightest spot near a point', () => {
+    const frame = new Uint16Array(20 * 20).fill(100);
+    for (const [x, y] of [
+      [13, 11],
+      [14, 11],
+      [15, 11],
+      [13, 12],
+      [14, 12],
+      [15, 12],
+      [13, 13],
+      [14, 13],
+      [15, 13],
+    ]) {
+      frame[y * 20 + x] = x === 14 && y === 12 ? 1000 : 500;
+    }
+    expect(brightest(frame, 20, 20, 10.2, 10.7, 5)).toEqual({ x: 14.5, y: 12.5 });
+  });
+
+  it('looks no further than its radius', () => {
+    const frame = new Uint16Array(20 * 20).fill(100);
+    frame[18 * 20 + 18] = 1000;
+    expect(brightest(frame, 20, 20, 5, 5, 3)).toEqual({ x: 5.5, y: 5.5 });
   });
 });

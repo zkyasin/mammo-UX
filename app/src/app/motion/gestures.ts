@@ -6,6 +6,10 @@ const SLOP = 8;
 const TAP_TIME = 300;
 /** A double tap's taps are closer than this, in CSS pixels. */
 const TAP_DISTANCE = 40;
+/** A finger held still this long starts aiming, in milliseconds. */
+const LONG_PRESS = 350;
+/** A slide this long, starting on a proposed target, confirms it, in CSS pixels. */
+const CONFIRM = 40;
 
 /**
  * How fingers change the contrast: a parallel two-finger slide, one finger while the thumb holds
@@ -13,21 +17,36 @@ const TAP_DISTANCE = 40;
  */
 export type ContrastVariant = 'slide' | 'thumb' | 'tap';
 
-export interface ContrastHandlers {
+export interface Handlers {
+  /** The camera of the view at a point. */
+  hit(point: Point): Camera | undefined;
   /** A drag of (dx, dy) CSS pixels that should change the window. */
-  adjust(delta: Point): void;
+  adjustContrast(delta: Point): void;
   /** Fit the window to the tissue around a point. */
-  fit(point: Point): void;
+  fitContrast(point: Point): void;
+  /** Start aiming at a point; false when there is nothing to aim at. */
+  aim(point: Point, pen: boolean): boolean;
+  moveAim(point: Point): void;
+  /** A second finger turned around the aiming one by this angle. */
+  twistAim(radians: number): void;
+  releaseAim(time: number): void;
+  cancelAim(): void;
+  /** Whether a point lies on the proposed target. */
+  onProposal(point: Point): boolean;
+  confirm(time: number): void;
+  /** Something changed outside a pointer event (a long press): draw again. */
+  changed(): void;
 }
 
-type Mode = 'undecided' | 'pan' | 'pinch' | 'contrast';
+type Mode = 'undecided' | 'pan' | 'pinch' | 'contrast' | 'aim' | 'confirm' | 'done';
 
 /**
- * Turns pointers into camera and contrast changes. One finger pans once it leaves the slop; two
- * fingers zoom around their midpoint and pan with it; a double tap toggles one image pixel per
- * device pixel. Contrast depends on the variant, and a mouse's right button always drives it.
- * Each gesture picks its mode once, so it never switches halfway. The view under the first finger
- * receives the whole gesture.
+ * Turns pointers into camera, contrast and aiming changes. One finger pans once it leaves the
+ * slop; two fingers zoom around their midpoint and pan with it; a double tap toggles one image
+ * pixel per device pixel; a finger held still aims, and a second finger turned around it changes
+ * the loupe's magnification. Contrast depends on the variant, and a mouse's right button always
+ * drives it. A pen aims on its own while fingers keep moving the image. Each gesture picks its
+ * mode once, so it never switches halfway; the view under the first finger receives all of it.
  */
 export class Gestures {
   variant: ContrastVariant = 'slide';
@@ -42,54 +61,84 @@ export class Gestures {
   /** When the first finger landed, and where the fingers were when the last one did. */
   private start?: { time: number; points: Point[] };
   private lastTap?: { point: Point; time: number };
+  private pen?: number;
+  private longPress?: ReturnType<typeof setTimeout>;
 
-  constructor(
-    private readonly hit: (point: Point) => Camera | undefined,
-    private readonly contrast: ContrastHandlers,
-  ) {}
+  constructor(private readonly on: Handlers) {}
 
-  down(id: number, point: Point, time: number, button = 0): void {
+  down(id: number, point: Point, time: number, button = 0, pen = false): void {
+    if (pen) {
+      if (this.pen === undefined && this.on.aim(point, true)) this.pen = id;
+      return;
+    }
+    clearTimeout(this.longPress);
     if (!this.pointers.size) {
-      this.camera = this.hit(point);
+      this.camera = this.on.hit(point);
       this.active = this.camera ?? this.active;
-      this.mode = button === 2 ? 'contrast' : 'undecided';
+      this.mode = button === 2 ? 'contrast' : this.on.onProposal(point) ? 'confirm' : 'undecided';
+      if (this.mode === 'undecided') this.longPress = setTimeout(() => this.hold(id), LONG_PRESS);
     }
     this.pointers.set(id, point);
     this.start = { time: this.start?.time ?? time, points: [...this.pointers.values()] };
   }
 
   move(id: number, point: Point, time: number): void {
+    if (id === this.pen) return this.on.moveAim(point);
     const previous = this.pointers.get(id);
     if (!previous) return;
     if (this.mode === 'undecided') {
       this.mode = this.decide(new Map(this.pointers).set(id, point));
       // Until then fingers keep their landing points, so the first move covers the slop too.
       if (this.mode === 'undecided') return;
+      clearTimeout(this.longPress);
     }
     const ids = [...this.pointers.keys()];
     this.pointers.set(id, point);
     const delta = { x: point.x - previous.x, y: point.y - previous.y };
     const index = ids.indexOf(id);
-    if (this.mode === 'contrast') {
-      // The fingers' midpoint moves by this finger's move over their number.
-      this.contrast.adjust({ x: delta.x / ids.length, y: delta.y / ids.length });
-    } else if (ids.length === 1) {
-      this.camera?.manipulate(time, 1, previous, delta);
-    } else if (index < 2) {
-      // Zoom around where the fingers were, then follow their midpoint.
-      const other = this.pointers.get(ids[1 - index])!;
-      const anchor = midpoint(previous, other);
-      const moved = midpoint(point, other);
-      const factor = distance(point, other) / distance(previous, other);
-      this.camera?.manipulate(time, factor, anchor, {
-        x: moved.x - anchor.x,
-        y: moved.y - anchor.y,
-      });
+    switch (this.mode) {
+      case 'contrast':
+        // The fingers' midpoint moves by this finger's move over their number.
+        return this.on.adjustContrast({ x: delta.x / ids.length, y: delta.y / ids.length });
+      case 'aim':
+        if (index === 0) return this.on.moveAim(point);
+        if (index === 1) return this.on.twistAim(turn(this.pointers.get(ids[0])!, previous, point));
+        return;
+      case 'confirm':
+        if (distance(point, this.start!.points[0]) < CONFIRM) return;
+        this.on.confirm(time);
+        this.mode = 'done';
+        return;
+      case 'pan':
+      case 'pinch':
+        if (ids.length === 1) return this.camera?.manipulate(time, 1, previous, delta);
+        if (index < 2) {
+          // Zoom around where the fingers were, then follow their midpoint.
+          const other = this.pointers.get(ids[1 - index])!;
+          const anchor = midpoint(previous, other);
+          const moved = midpoint(point, other);
+          const factor = distance(point, other) / distance(previous, other);
+          this.camera?.manipulate(time, factor, anchor, {
+            x: moved.x - anchor.x,
+            y: moved.y - anchor.y,
+          });
+        }
     }
   }
 
   up(id: number, point: Point, time: number): void {
-    if (!this.pointers.delete(id) || this.pointers.size) return;
+    if (id === this.pen) {
+      this.pen = undefined;
+      return this.on.releaseAim(time);
+    }
+    const first = this.pointers.keys().next().value;
+    if (!this.pointers.delete(id)) return;
+    if (this.mode === 'aim' && id === first) {
+      this.on.releaseAim(time);
+      this.mode = 'done';
+    }
+    if (this.pointers.size) return;
+    clearTimeout(this.longPress);
     const start = this.start;
     const quick = start !== undefined && time - start.time < TAP_TIME;
     if (this.mode === 'pan' || this.mode === 'pinch') {
@@ -97,17 +146,30 @@ export class Gestures {
     } else if (this.mode === 'undecided' && quick && start.points.length === 1) {
       this.tap(point, time);
     } else if (this.mode === 'undecided' && quick && this.variant === 'tap') {
-      this.contrast.fit(midpoint(start.points[0], start.points[1]));
+      this.on.fitContrast(midpoint(start.points[0], start.points[1]));
     }
     this.camera = undefined;
     this.start = undefined;
   }
 
-  /** The system took the pointer (a palm, a system gesture): never a tap. */
+  /** The system took the pointer (a palm, a system gesture): never a tap, never a target. */
   cancel(id: number, time: number): void {
+    if (id === this.pen || this.mode === 'aim') this.on.cancelAim();
+    if (id === this.pen) this.pen = undefined;
+    if (this.mode === 'aim') this.mode = 'done';
     const point = this.pointers.get(id);
     this.start = undefined;
     if (point) this.up(id, point, time);
+  }
+
+  /** A finger held still: aim from where it is. */
+  private hold(id: number): void {
+    const point = this.pointers.get(id);
+    if (this.mode !== 'undecided' || this.pointers.size !== 1 || !point) return;
+    if (this.on.aim(point, false)) {
+      this.mode = 'aim';
+      this.on.changed();
+    }
   }
 
   /** Once the fingers leave the slop, what the gesture is. */
@@ -142,4 +204,10 @@ function distance(a: Point, b: Point): number {
 
 function midpoint(a: Point, b: Point): Point {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+/** The angle a finger turned around `pivot` going from `a` to `b`, clockwise on screen. */
+function turn(pivot: Point, a: Point, b: Point): number {
+  const angle = Math.atan2(b.y - pivot.y, b.x - pivot.x) - Math.atan2(a.y - pivot.y, a.x - pivot.x);
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
 }

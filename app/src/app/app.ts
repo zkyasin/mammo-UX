@@ -2,11 +2,12 @@ import { Component, inject, linkedSignal, signal } from '@angular/core';
 
 import { Biopsy } from './biopsy/biopsy';
 import { Dataset } from './dataset';
+import { Lab } from './lab/lab';
 import { Reading } from './reading/reading';
 
 @Component({
   selector: 'app-root',
-  imports: [Reading, Biopsy],
+  imports: [Reading, Biopsy, Lab],
   template: `
     <header>
       <span class="brand">Pinpoint</span>
@@ -35,9 +36,13 @@ import { Reading } from './reading/reading';
     @if (selected(); as study) {
       @if (mode() === 'read') {
         <app-reading [study]="study" />
-      } @else {
+      } @else if (mode() === 'biopsy') {
         @defer {
           <app-biopsy [study]="study" />
+        }
+      } @else {
+        @defer {
+          <app-lab [study]="study" />
         }
       }
     } @else {
@@ -107,6 +112,7 @@ export class App {
   protected readonly modes = [
     { id: 'read', label: 'Read' },
     { id: 'biopsy', label: 'Biopsy' },
+    { id: 'lab', label: 'Lab' },
   ] as const;
   protected readonly mode = signal<(typeof this.modes)[number]['id']>('read');
 }

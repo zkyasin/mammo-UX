@@ -28,7 +28,13 @@ IHE Mammography Image profile asks. Each one can be moved on its own.
 | Locate a lesion                                                    | Confirm a target on a CC: the MLO of the same breast shows the arc at the same distance from the nipple; confirm one there too to read the clock position, quadrant, depth third and distance to the nipple | The same with the mouse                                         |
 
 Frames load nearest first around the one in view. The jump to the sharpest frame uses a focus map
-computed offline for each view, and shows its confidence. **Biopsy** plans on a simulated stereotactic pair of the chosen view, at −15 and +15 degrees: aim at
+computed offline for each view, and shows its confidence. **Lab** runs the aiming task: eight targets in the breast, aimed at with direct touch, the loupe,
+and the loupe with its magnet, in the order of a Latin square row that changes with every
+session. Each trial records the error in image pixels and the time from the first touch to the
+confirmation; results stay on the device, show as a shot grouping per technique, and export as
+CSV.
+
+**Biopsy** plans on a simulated stereotactic pair of the chosen view, at −15 and +15 degrees: aim at
 the lesion on one image, then on the other, where the aim is held on the line the lesion must lie
 on. The sideways gap gives its height above the detector, compared with the Duke central slice.
 A 3D view shows the approach: the compressed breast (thickness from the header) on the detector,

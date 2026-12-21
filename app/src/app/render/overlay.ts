@@ -28,6 +28,8 @@ export interface Marks {
     readonly toward: 1 | -1;
   }[];
   readonly nipples: readonly Point[];
+  /** A point to aim at, in a trial. */
+  readonly goal?: Point;
   /** Breast not yet seen at full resolution, when coverage shows. */
   readonly unseen?: readonly Box[];
   /** Dashed guides, such as the line a lesion must lie on. */
@@ -129,6 +131,11 @@ export class Overlay {
 
     for (const r of marks.rails) rail(c, r);
     if (marks.note) label(c, marks.note.text, marks.note.point.x + 14, marks.note.point.y - 14);
+    if (marks.goal) {
+      const { x, y } = marks.goal;
+      stroke(c, () => c.arc(x, y, 7, 0, 2 * Math.PI), TRUTH, 2);
+      stroke(c, () => c.arc(x, y, 1, 0, 2 * Math.PI), TRUTH, 2);
+    }
     if (marks.crosshair) crosshair(c, marks.crosshair);
   }
 }

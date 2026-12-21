@@ -28,6 +28,7 @@ import { Loop } from '../render/loop';
 import { loupe } from '../render/loupe';
 import { Marks, Overlay } from '../render/overlay';
 import { ImageTexture, Layer, Renderer } from '../render/renderer';
+import { Approach, Breast, Target } from './approach';
 import { depth, Depth } from './depth';
 
 /** The stereo images show the breast moved sideways by up to this much, in pixels. */
@@ -41,6 +42,7 @@ const NAMES = ['−15°', '+15°'];
  */
 @Component({
   selector: 'app-biopsy',
+  imports: [Approach],
   template: `
     <nav aria-label="View">
       @for (view of study().views; track view.view; let i = $index) {
@@ -49,24 +51,30 @@ const NAMES = ['−15°', '+15°'];
         </button>
       }
     </nav>
-    <div class="stage" #stage>
-      <canvas #canvas tabindex="0" role="img" [attr.aria-label]="description()"></canvas>
-      <canvas #overlay aria-hidden="true"></canvas>
-      @for (cell of cells(); track $index) {
-        <span class="label" [style.left.px]="cell.x" [style.top.px]="cell.y">{{
-          names[$index]
-        }}</span>
-      }
-      @if (result(); as r) {
-        <p class="report">
-          Height {{ r.frames.toFixed(1) }} frames, about {{ r.millimetres.toFixed(0) }} mm above the
-          detector
-          @if (r.truth !== undefined) {
-            · Duke central slice {{ r.truth }}, {{ abs(r.frames - r.truth).toFixed(1) }} frames off
-          }
-        </p>
-      } @else {
-        <p class="status">{{ step() }}</p>
+    <div class="body">
+      <div class="stage" #stage>
+        <canvas #canvas tabindex="0" role="img" [attr.aria-label]="description()"></canvas>
+        <canvas #overlay aria-hidden="true"></canvas>
+        @for (cell of cells(); track $index) {
+          <span class="label" [style.left.px]="cell.x" [style.top.px]="cell.y">{{
+            names[$index]
+          }}</span>
+        }
+        @if (result(); as r) {
+          <p class="report">
+            Height {{ r.frames.toFixed(1) }} frames, about {{ r.millimetres.toFixed(0) }} mm above
+            the detector
+            @if (r.truth !== undefined) {
+              · Duke central slice {{ r.truth }}, {{ abs(r.frames - r.truth).toFixed(1) }} frames
+              off
+            }
+          </p>
+        } @else {
+          <p class="status">{{ step() }}</p>
+        }
+      </div>
+      @if (breast(); as b) {
+        <app-approach [breast]="b" [target]="target()" />
       }
     </div>
   `,
@@ -94,6 +102,11 @@ const NAMES = ['−15°', '+15°'];
     button[aria-pressed='true'] {
       background: var(--line);
       color: var(--ink);
+    }
+    .body {
+      display: grid;
+      grid-template-columns: 1fr minmax(280px, 32%);
+      min-height: 0;
     }
     .stage {
       position: relative;
@@ -199,6 +212,35 @@ export class Biopsy {
   protected readonly description = computed(
     () => `Simulated stereotactic pair of ${this.view().view.toUpperCase()} at −15 and +15 degrees`,
   );
+
+  /** Millimetres per pixel, as implied by the pair's geometry. */
+  private readonly pixel = computed(() => {
+    const { angle, frameSpacing, shiftPerFrame } = this.view().stereo;
+    return (frameSpacing * Math.tan((angle * Math.PI) / 180)) / shiftPerFrame;
+  });
+
+  /** The compressed breast and the target in millimetres, for the 3D view. */
+  protected readonly breast = computed<Breast | undefined>(() => {
+    const info = this.info();
+    const { crop } = this.view();
+    if (!info?.thickness) return undefined;
+    return {
+      width: crop.width * this.pixel(),
+      depth: crop.height * this.pixel(),
+      thickness: info.thickness,
+    };
+  });
+  protected readonly target = computed<Target | undefined>(() => {
+    const result = this.result();
+    const { crop } = this.view();
+    return (
+      result && {
+        x: (result.x - crop.x) * this.pixel(),
+        y: (result.y - crop.y) * this.pixel(),
+        z: result.millimetres,
+      }
+    );
+  });
 
   /** The two images side by side, each fitted to show the breast and its sideways shift. */
   protected readonly cells = computed<Box[]>(() => {

@@ -4,8 +4,8 @@ import { readHeader, Truncated } from './reader';
 /** A multi-frame DICOM file on a server, read with HTTP range requests. */
 export interface RemoteImage {
   readonly info: ImageInfo;
-  /** The compressed bytes of one frame. */
-  frame(index: number): Promise<Uint8Array>;
+  /** The compressed bytes of one frame, or of its first `share` of them. */
+  frame(index: number, share?: number): Promise<Uint8Array>;
 }
 
 const FIRST_READ = 64 * 1024;
@@ -16,10 +16,11 @@ export async function openImage(url: string, fetcher: typeof fetch = fetch): Pro
   const { info, frames } = describe(await readGrowing(read));
   return {
     info,
-    async frame(index: number) {
+    async frame(index: number, share = 1) {
       const range = frames[index];
       if (!range) throw new RangeError(`Frame ${index} of ${frames.length}`);
-      return fragment(await read(range.offset, range.length), range);
+      const length = 8 + Math.ceil((range.length - 8) * share);
+      return fragment(await read(range.offset, length), range);
     },
   };
 }

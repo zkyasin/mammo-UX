@@ -22,6 +22,16 @@ describe('openImage', () => {
     }
   });
 
+  it('reads the start of a frame, which holds the image at a lower resolution', async () => {
+    const image = await openImage('fixture.dcm', server);
+    const whole = await image.frame(1);
+    const start = await image.frame(1, 1 / 2);
+    expect(start.length).toBeLessThan(whole.length * 0.6);
+    const preview = await decodeHTJ2K(start, 1);
+    expect([preview.width, preview.height]).toEqual([32, 24]);
+    expect(preview.pixels).toEqual((await decodeHTJ2K(whole, 1)).pixels);
+  });
+
   it('works with a server that ignores ranges', async () => {
     const whole: typeof fetch = async () => new Response(fixture.slice());
     const image = await openImage('fixture.dcm', whole);

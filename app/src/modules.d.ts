@@ -10,6 +10,9 @@ declare module '@cornerstonejs/codec-openjph' {
   interface HTJ2KDecoder {
     getEncodedBuffer(length: number): Uint8Array;
     decode(): void;
+    /** Decode the image `level` times smaller by half, from as many bytes as there are. */
+    decodeSubResolution(level: number, layer: number): void;
+    calculateSizeAtDecompositionLevel(level: number): { width: number; height: number };
     getFrameInfo(): FrameInfo;
     getDecodedBuffer(): Uint8Array;
     delete(): void;

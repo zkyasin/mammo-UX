@@ -23,8 +23,29 @@ describe('Stack', () => {
     const stack = new Stack(image(20), decode, 6, (i) => order.push(i));
     stack.focus(10);
     for (let i = 0; i < 5; i++) await settle();
-    expect(order.slice(0, 4)).toEqual([10, 11, 9, 12]);
-    expect(order.sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12, 13]);
+    // The first 10 is the preview.
+    expect(order.slice(0, 5)).toEqual([10, 10, 11, 9, 12]);
+    expect([...stack.decoded].sort((a, b) => a - b)).toEqual([8, 9, 10, 11, 12, 13]);
+  });
+
+  it('shows a preview of the frame in view, then loads that frame before the others', async () => {
+    const asked: string[] = [];
+    const source = image(20);
+    const frame = source.frame.bind(source);
+    const stack = new Stack(source, decode, 6, () => undefined);
+    source.frame = (i: number, share?: number) => {
+      const shown = stack.decoded.join() || (stack.preview ? 'preview' : 'nothing');
+      asked.push(`${share ? 'start of ' : ''}${i} with ${shown} shown`);
+      return frame(i);
+    };
+    stack.focus(10);
+    for (let i = 0; i < 5; i++) await settle();
+    expect(asked.slice(0, 3)).toEqual([
+      'start of 10 with nothing shown',
+      '10 with preview shown',
+      '11 with 10 shown',
+    ]);
+    expect(stack.preview).toBeUndefined();
   });
 
   it('makes room by dropping the frames farthest from the one in view', async () => {

@@ -11,10 +11,10 @@ const stack = {
   nearest: () => 5,
 } as unknown as Stack;
 
-const pane = () => {
+const pane = (frames = stack) => {
   const p = new Pane({} as CaseView);
   p.info = { frames: 10 } as ImageInfo;
-  p.stack = stack;
+  p.stack = frames;
   return p;
 };
 
@@ -22,7 +22,7 @@ describe('Pane', () => {
   it('shows the frame in view once, then nothing new until it changes', () => {
     const p = pane();
     p.slice.set(4);
-    expect([...p.compose()!]).toEqual([40, 0]);
+    expect([...p.compose()!.pixels]).toEqual([40, 0]);
     expect(p.compose()).toBeUndefined();
   });
 
@@ -30,15 +30,25 @@ describe('Pane', () => {
     const p = pane();
     p.slice.set(4);
     p.slab = 3;
-    expect([...p.compose()!]).toEqual([40, 0]);
+    expect([...p.compose()!.pixels]).toEqual([40, 0]);
     p.slice.set(3);
-    expect([...p.compose()!]).toEqual([35, 0]);
+    expect([...p.compose()!.pixels]).toEqual([35, 0]);
   });
 
   it('shows the nearest decoded frame while the one in view loads', () => {
     const p = pane();
     p.slice.set(9);
-    expect([...p.compose()!]).toEqual([50, 0]);
+    expect([...p.compose()!.pixels]).toEqual([50, 0]);
+  });
+
+  it('shows the preview, once it comes, until a frame is decoded', () => {
+    const loading = { get: () => undefined, nearest: () => undefined } as unknown as Stack;
+    const p = pane(loading);
+    expect(p.compose()).toBeUndefined();
+    loading.preview = { width: 1, height: 1, pixels: Uint16Array.of(7) };
+    expect(p.compose()).toBe(loading.preview);
+    expect(p.compose()).toBeUndefined();
+    expect(p.pixels).toBeUndefined();
   });
 
   it('reads the focus map at an image point', () => {

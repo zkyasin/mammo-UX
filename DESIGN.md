@@ -108,7 +108,7 @@ geometry.
   preview of its central frame at a quarter of the resolution, decoded from the first eighth of
   its bytes, which resolution-first order fills with the coarse levels. The full frame then
   loads before its neighbours and replaces the preview in place. In Chrome throttled to 20 Mbit/s,
-  the four views show after 2.3 s instead of 8 to 17 s.
+  the four views show after 2.2 to 2.7 s instead of 10 to 25 s.
 - **Hanging.** The four views hang back to back, justified to the chest wall and at the same
   physical size, as the IHE Mammography Image profile asks.
 - **Layouts.** All four views, one projection's pair or the view being read. On a change, each view

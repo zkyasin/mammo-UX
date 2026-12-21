@@ -1,5 +1,5 @@
 import { CaseView, Finding, Study } from '../dataset';
-import { Outcome } from '../reading/reading';
+import { Outcome } from '../reading/trial';
 import { AIMING, CONTRAST, DEPTH, references, targets } from './tasks';
 
 const view = (laterality: 'L' | 'R', slices: readonly number[] = []): CaseView =>

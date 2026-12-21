@@ -1,7 +1,7 @@
 import { Study } from '../dataset';
 import { AimVariant } from '../motion/aim';
 import { ContrastVariant } from '../motion/gestures';
-import { Outcome, Trial } from '../reading/reading';
+import { Outcome, Trial } from '../reading/trial';
 
 /** How the reading view behaves. */
 export interface Settings {

@@ -21,6 +21,13 @@ export interface Rail {
 /** What to draw over the images, in CSS pixels. Ages are in milliseconds. */
 export interface Marks {
   readonly rails: readonly Rail[];
+  /** Half circles around a nipple, on the chest wall side (1 when it is on the right). */
+  readonly arcs: readonly {
+    readonly center: Point;
+    readonly radius: number;
+    readonly toward: 1 | -1;
+  }[];
+  readonly nipples: readonly Point[];
   /** A short note where the reader tapped. */
   readonly note?: { readonly point: Point; readonly text: string };
   readonly findings: readonly Box[];
@@ -100,6 +107,14 @@ export class Overlay {
       c.restore();
       label(c, `×${magnification.toFixed(1)}`, x - 12, y + r + 18);
     }
+
+    c.setLineDash([6, 5]);
+    for (const { center, radius, toward } of marks.arcs) {
+      const start = toward > 0 ? -Math.PI / 2 : Math.PI / 2;
+      stroke(c, () => c.arc(center.x, center.y, radius, start, start + Math.PI), INK);
+    }
+    c.setLineDash([]);
+    for (const { x, y } of marks.nipples) stroke(c, () => c.arc(x, y, 4, 0, 2 * Math.PI), MUTED, 2);
 
     for (const r of marks.rails) rail(c, r);
     if (marks.note) label(c, marks.note.text, marks.note.point.x + 14, marks.note.point.y - 14);

@@ -67,9 +67,10 @@ export class Camera {
     return this.scale.moving || this.x.moving || this.y.moving;
   }
 
-  /** Whether the view shows at least one image pixel per device pixel. */
+  /** Whether the view shows at least one image pixel per device pixel, give or take 5 %. On a
+   *  dense screen a fitted view can come close, and still not be at full resolution. */
   get magnified(): boolean {
-    return this.scale.value >= Math.log(this.placement.onePixel) - SNAP;
+    return this.scale.value >= Math.log(this.placement.onePixel) - 0.05;
   }
 
   /** Follow fingers: zoom by `factor` around `anchor`, then move by `delta`. */

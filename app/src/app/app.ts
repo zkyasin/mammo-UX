@@ -1,11 +1,12 @@
-import { Component, inject, linkedSignal } from '@angular/core';
+import { Component, inject, linkedSignal, signal } from '@angular/core';
 
+import { Biopsy } from './biopsy/biopsy';
 import { Dataset } from './dataset';
 import { Reading } from './reading/reading';
 
 @Component({
   selector: 'app-root',
-  imports: [Reading],
+  imports: [Reading, Biopsy],
   template: `
     <header>
       <span class="brand">Pinpoint</span>
@@ -20,12 +21,25 @@ import { Reading } from './reading/reading';
           </button>
         }
       </nav>
+      <nav aria-label="Mode">
+        @for (m of modes; track m.id) {
+          <button type="button" [attr.aria-pressed]="mode() === m.id" (click)="mode.set(m.id)">
+            {{ m.label }}
+          </button>
+        }
+      </nav>
       <a class="source" href="https://doi.org/10.7937/E4WT-CD02" target="_blank" rel="noopener">
         Duke Breast Cancer Screening DBT · CC BY-NC 4.0
       </a>
     </header>
     @if (selected(); as study) {
-      <app-reading [study]="study" />
+      @if (mode() === 'read') {
+        <app-reading [study]="study" />
+      } @else {
+        @defer {
+          <app-biopsy [study]="study" />
+        }
+      }
     } @else {
       <main>
         <p class="empty">
@@ -90,4 +104,9 @@ import { Reading } from './reading/reading';
 export class App {
   protected readonly dataset = inject(Dataset);
   protected readonly selected = linkedSignal(() => this.dataset.studies.value()[0]);
+  protected readonly modes = [
+    { id: 'read', label: 'Read' },
+    { id: 'biopsy', label: 'Biopsy' },
+  ] as const;
+  protected readonly mode = signal<(typeof this.modes)[number]['id']>('read');
 }

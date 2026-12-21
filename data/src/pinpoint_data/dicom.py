@@ -7,7 +7,7 @@ import numpy as np
 import pydicom
 from pydicom.dataset import Dataset
 from pydicom.encaps import encapsulate_extended, generate_fragmented_frames
-from pydicom.uid import HTJ2KLosslessRPCL
+from pydicom.uid import HTJ2KLosslessRPCL, generate_uid
 
 from pinpoint_data.volume import Volume
 
@@ -43,6 +43,17 @@ def transcode(ds: Dataset, pixels: Volume, target: Path) -> None:
     ds.file_meta.TransferSyntaxUID = HTJ2KLosslessRPCL
     target.parent.mkdir(parents=True, exist_ok=True)
     ds.save_as(target, enforce_file_format=True)
+
+
+def derive(header: Dataset, frames: int, description: str) -> Dataset:
+    """The header of a new image computed from `header`'s, with `frames` frames and its own UID."""
+    ds = header.copy()
+    ds.SOPInstanceUID = ds.file_meta.MediaStorageSOPInstanceUID = generate_uid()
+    ds.ImageType = ["DERIVED", "SECONDARY"]
+    ds.DerivationDescription = description
+    ds.NumberOfFrames = frames
+    ds.PerFrameFunctionalGroupsSequence = ds.PerFrameFunctionalGroupsSequence[:frames]
+    return ds
 
 
 def decode(path: Path) -> Volume:

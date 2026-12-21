@@ -21,21 +21,21 @@ import { Aim, AimVariant, ImagePoint } from '../motion/aim';
 import { Camera, Point } from '../motion/camera';
 import { Contrast } from '../motion/contrast';
 import { ContrastVariant, Gestures } from '../motion/gestures';
+import { at, listenTo } from '../motion/pointers';
 import { Loop } from '../render/loop';
+import { loupe } from '../render/loupe';
 import { Marks, Overlay, Rail } from '../render/overlay';
 import { Perf } from '../render/perf';
 import { Layer, Renderer } from '../render/renderer';
 import { locate } from './clock';
-import { Area, hang, Transform } from './layout';
+import { Area, hang } from './layout';
+import { rotate, toStored } from './orientation';
 import { Pane } from './pane';
 import { brightest, histogram, windowOf } from './stats';
 import { Toolbar } from './toolbar';
 
 /** A fitted window looks at the tissue within this distance of the fingers, in CSS pixels. */
 const FIT_RADIUS = 40;
-/** The loupe's radius, and how far above the finger its center sits, in CSS pixels. */
-const LOUPE_RADIUS = 80;
-const LOUPE_OFFSET = 120;
 /** A slide that starts this close to a proposed target confirms it, in CSS pixels. */
 const PROPOSAL_REACH = 32;
 /** Decoded frames kept for the view being read, and for each of the others. */
@@ -364,7 +364,7 @@ export class Reading {
           texture: pane.texture,
           info: pane.info,
           cell: camera.placement.cell,
-          transform: rotate(camera.transform, pane),
+          transform: rotate(camera.transform, pane.view.rotate180, pane.info),
           voi,
         },
       ];
@@ -373,21 +373,18 @@ export class Reading {
     const aimed = this.aim.point();
     const aiming = this.aim.aiming;
     const pane = aimed && panes[aimed.view];
-    let loupe: Marks['loupe'];
+    let mark: Marks['loupe'];
     if (this.aim.loupe && aiming && aimed && pane?.texture && pane.info) {
-      const center = loupeCenter(aiming.screen, this.area());
-      const s = cameras[aimed.view].transform.sx * this.aim.magnification;
-      const t = { sx: s, sy: s, tx: center.x - aimed.x * s, ty: center.y - aimed.y * s };
-      const r = LOUPE_RADIUS;
-      layers.push({
-        texture: pane.texture,
-        info: pane.info,
-        cell: { x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r },
-        transform: rotate(t, pane),
+      const { texture, info, view } = pane;
+      const scale = cameras[aimed.view].transform.sx;
+      const magnified = loupe(aiming.screen, aimed, scale, this.aim.magnification, this.area(), {
+        texture,
+        info,
+        rotate180: view.rotate180,
         voi,
-        circle: { ...center, r },
       });
-      loupe = { ...center, r, magnification: this.aim.magnification };
+      layers.push(magnified.layer);
+      mark = magnified.mark;
     }
 
     const { width, height } = this.area();
@@ -396,7 +393,7 @@ export class Reading {
       this.renderer.draw(layers, width, height, devicePixelRatio);
       this.meter.record(start, performance.now() - start);
     }
-    this.overlay?.draw(this.marks(now, loupe, aimed), width, height, devicePixelRatio);
+    this.overlay?.draw(this.marks(now, mark, aimed), width, height, devicePixelRatio);
 
     const placed = [this.aim.proposal, ...this.aim.targets].some((p) => p && now - p.time < 400);
     const noting = this.note !== undefined && now - this.note.time < NOTE_TIME;
@@ -600,7 +597,7 @@ export class Reading {
     if (!point || !pane?.pixels || !pane.info) return;
     const { info, pixels } = pane;
     const r = FIT_RADIUS / this.cameras()[point.view].transform.sx;
-    const { x, y } = toStored(point, pane);
+    const { x, y } = toStored(point, pane.view.rotate180, info);
     const [x0, y0] = [Math.max(0, Math.round(x - r)), Math.max(0, Math.round(y - r))];
     const [x1, y1] = [
       Math.min(info.columns, Math.round(x + r)),
@@ -645,11 +642,11 @@ export class Reading {
   private snap(point: ImagePoint, radius: number): ImagePoint {
     const pane = this.panes()[point.view];
     if (!pane?.pixels || !pane.info) return point;
-    const stored = toStored(point, pane);
+    const stored = toStored(point, pane.view.rotate180, pane.info);
     const r = radius / this.cameras()[point.view].transform.sx;
     const { columns, rows } = pane.info;
     const spot = brightest(pane.pixels, columns, rows, stored.x, stored.y, r);
-    return { view: point.view, ...toStored({ view: point.view, ...spot }, pane) };
+    return { view: point.view, ...toStored(spot, pane.view.rotate180, pane.info) };
   }
 
   private onProposal(screen: Point): boolean {
@@ -658,38 +655,18 @@ export class Reading {
   }
 
   private listen(canvas: HTMLCanvasElement, destroyRef: DestroyRef): void {
-    const point = (e: MouseEvent): Point => ({ x: e.offsetX, y: e.offsetY });
-    const on = <K extends keyof HTMLElementEventMap>(
-      type: K,
-      handle: (e: HTMLElementEventMap[K]) => void,
-    ) => {
-      const listener = (e: HTMLElementEventMap[K]) => {
-        handle(e);
-        this.loop.invalidate();
-      };
-      canvas.addEventListener(type, listener, { passive: false });
-      destroyRef.onDestroy(() => canvas.removeEventListener(type, listener));
-    };
-
-    on('pointerdown', (e) => {
-      canvas.setPointerCapture(e.pointerId);
-      this.gestures.down(e.pointerId, point(e), e.timeStamp, e.button, e.pointerType === 'pen');
-    });
-    on('pointermove', (e) => this.gestures.move(e.pointerId, point(e), e.timeStamp));
-    on('pointerup', (e) => this.gestures.up(e.pointerId, point(e), e.timeStamp));
-    on('pointercancel', (e) => this.gestures.cancel(e.pointerId, e.timeStamp));
-    on('contextmenu', (e) => e.preventDefault());
+    const on = listenTo(canvas, this.gestures, destroyRef, () => this.loop.invalidate());
     on('wheel', (e) => {
       e.preventDefault();
-      const camera = this.hit(point(e));
+      const camera = this.hit(at(e));
       if (!camera) return;
       this.gestures.active = camera;
       const scale = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
       // Trackpad pinches arrive as wheel events with ctrlKey set.
       if (e.ctrlKey || e.metaKey) {
-        camera.jump(Math.exp((-e.deltaY * scale) / 100), point(e), origin);
+        camera.jump(Math.exp((-e.deltaY * scale) / 100), at(e), origin);
       } else if (e.shiftKey) {
-        camera.jump(1, point(e), { x: -e.deltaX * scale, y: -e.deltaY * scale });
+        camera.jump(1, at(e), { x: -e.deltaX * scale, y: -e.deltaY * scale });
       } else {
         this.panes()[this.reading].scroll((e.deltaY * scale) / 40);
       }
@@ -747,26 +724,6 @@ export class Reading {
       if (!stale()) this.error.set(`Could not show ${view.view.toUpperCase()}: ${error}`);
     }
   }
-}
-
-/** The transform of the stored frame, rotated by 180 degrees when the manifest asks for it. */
-function rotate(t: Transform, { view, info }: Pane): Transform {
-  if (!view.rotate180 || !info) return t;
-  return { sx: -t.sx, sy: -t.sy, tx: t.tx + t.sx * info.columns, ty: t.ty + t.sy * info.rows };
-}
-
-/** A point of the manifest's image in the stored frame, or back: the rotation is its own inverse. */
-function toStored(point: ImagePoint, { view, info }: Pane): Point {
-  return view.rotate180 && info
-    ? { x: info.columns - point.x, y: info.rows - point.y }
-    : { x: point.x, y: point.y };
-}
-
-/** Above the finger so it stays in sight, or below near the top; always inside the area. */
-function loupeCenter(finger: Point, area: Area): Point {
-  const r = LOUPE_RADIUS;
-  const y = finger.y - LOUPE_OFFSET - r < 0 ? finger.y + LOUPE_OFFSET : finger.y - LOUPE_OFFSET;
-  return { x: Math.min(Math.max(finger.x, r), area.width - r), y };
 }
 
 function contains({ x, y, width, height }: Box, p: Point): boolean {

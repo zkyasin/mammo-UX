@@ -28,6 +28,8 @@ export interface Marks {
     readonly toward: 1 | -1;
   }[];
   readonly nipples: readonly Point[];
+  /** Dashed guides, such as the line a lesion must lie on. */
+  readonly lines?: readonly { readonly from: Point; readonly to: Point }[];
   /** A short note where the reader tapped. */
   readonly note?: { readonly point: Point; readonly text: string };
   readonly findings: readonly Box[];
@@ -112,6 +114,9 @@ export class Overlay {
     for (const { center, radius, toward } of marks.arcs) {
       const start = toward > 0 ? -Math.PI / 2 : Math.PI / 2;
       stroke(c, () => c.arc(center.x, center.y, radius, start, start + Math.PI), INK);
+    }
+    for (const { from, to } of marks.lines ?? []) {
+      stroke(c, () => (c.moveTo(from.x, from.y), c.lineTo(to.x, to.y)), INK);
     }
     c.setLineDash([]);
     for (const { x, y } of marks.nipples) stroke(c, () => c.arc(x, y, 4, 0, 2 * Math.PI), MUTED, 2);

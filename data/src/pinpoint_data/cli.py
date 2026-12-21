@@ -10,7 +10,7 @@ import numpy as np
 import pydicom
 from huggingface_hub import HfApi
 
-from pinpoint_data import dicom
+from pinpoint_data import dicom, stereo
 from pinpoint_data.cases import STUDIES
 from pinpoint_data.focus import BLOCK, focus
 from pinpoint_data.manifest import manifest, view_entry
@@ -18,6 +18,10 @@ from pinpoint_data.sources import download, read_boxes, read_views
 from pinpoint_data.volume import breast_box, needs_rotation, nipple
 
 CARD = Path(__file__).with_name("card.md")
+STEREO = (
+    f"Simulated stereotactic pair at -{stereo.ANGLE} and +{stereo.ANGLE} degrees: mean of the "
+    "reconstructed frames, each shifted by its height times the tangent of the angle"
+)
 
 
 def build(out: Path, cache: Path) -> None:
@@ -38,15 +42,24 @@ def build(out: Path, cache: Path) -> None:
         slices, confidence = focus(upright)
         focus_file = f"{view.study}/{view.code}.focus"
         (out / focus_file).write_bytes(slices.tobytes() + confidence.tobytes())
+        stereo_file = f"{view.study}/{view.code}.stereo.dcm"
+        header = pydicom.dcmread(source, stop_before_pixels=True)
+        dicom.transcode(dicom.derive(header, 2, STEREO), stereo.pair(pixels), out / stereo_file)
         height, width = slices.shape
         entry = view_entry(
             view,
-            file,
-            rotate,
-            crop,
-            nipple(upright, view.laterality),
-            {"file": focus_file, "block": BLOCK, "width": width, "height": height},
             boxes,
+            file=file,
+            rotate180=rotate,
+            crop=crop._asdict(),
+            nipple=nipple(upright, view.laterality)._asdict(),
+            focus={"file": focus_file, "block": BLOCK, "width": width, "height": height},
+            stereo={
+                "file": stereo_file,
+                "angle": stereo.ANGLE,
+                "shiftPerFrame": stereo.shift_per_frame(),
+                "frameSpacing": stereo.FRAME_SPACING,
+            },
         )
         entries[view] = entry
         size = (out / file).stat().st_size >> 20

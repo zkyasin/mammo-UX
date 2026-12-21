@@ -27,6 +27,11 @@ Duke Breast Cancer Screening DBT collection, apart from the encoding.
   of the same size gives a confidence from 0 to 255. Sharpness is the energy of the Laplacian of
   4 x 4 pixel means. On the 14 Duke lesions here, the focus at the lesion's center falls within
   3 frames of the annotated central slice for 9, with a median gap of 2 frames.
+- `<study>/<view>.stereo.dcm`: a simulated stereotactic pair, two frames at -15 and +15 degrees,
+  in the stored orientation of the view, for biopsy planning. Each is the mean of the reconstructed
+  frames, every frame shifted sideways by its height times tan(15 degrees). The headers give no
+  geometry, so frames are taken as 1 mm apart (65 frames for 59 mm of compressed breast) with frame 0
+  against the detector, and pixels as 0.1 mm. It is marked as a derived image with its own UID.
 - `manifest.json`: for each view, what the headers do not say.
   - `view`, `laterality`, `position`: the Duke view code. Some headers carry a wrong laterality;
     the Duke tables are the reference.
@@ -36,6 +41,8 @@ Duke Breast Cancer Screening DBT collection, apart from the encoding.
   - `nipple`: the breast's point farthest from the chest wall, found automatically; in a well
     positioned view, the nipple.
   - `focus`: the focus map's file, block size and size in blocks.
+  - `stereo`: the stereo pair's file, its angle, and how many pixels a structure moves per frame of
+    height, so that height = (x2 - x1) / (2 * shiftPerFrame) frames.
   - `findings`: the Duke boxes of biopsied lesions, on the central slice of each lesion, in the same
     coordinates. `distortion` marks architectural distortions.
 

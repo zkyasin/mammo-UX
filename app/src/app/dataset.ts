@@ -33,6 +33,14 @@ export interface CaseView {
     readonly width: number;
     readonly height: number;
   };
+  /** A simulated stereotactic pair: see the dataset card. */
+  readonly stereo: {
+    readonly file: string;
+    readonly angle: number;
+    /** How far a structure moves sideways per frame of height, in pixels. */
+    readonly shiftPerFrame: number;
+    readonly frameSpacing: number;
+  };
   readonly findings: readonly Finding[];
 }
 

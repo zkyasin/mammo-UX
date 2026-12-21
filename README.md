@@ -27,7 +27,13 @@ IHE Mammography Image profile asks. Each one can be moved on its own.
 | Locate a lesion                                | Confirm a target on a CC: the MLO of the same breast shows the arc at the same distance from the nipple; confirm one there too to read the clock position, quadrant, depth third and distance to the nipple | The same with the mouse                                         |
 
 Frames load nearest first around the one in view. The jump to the sharpest frame uses a focus map
-computed offline for each view, and shows its confidence. The location assumes the usual display: lateral side up on the CC, superior side up on the MLO.
+computed offline for each view, and shows its confidence. **Biopsy** plans on a simulated stereotactic pair of the chosen view, at −15 and +15 degrees: aim at
+the lesion on one image, then on the other, where the aim is held on the line the lesion must lie
+on. The sideways gap gives its height above the detector, compared with the Duke central slice.
+The pair is computed from the tomosynthesis frames, in an assumed geometry described in the dataset
+card.
+
+The location assumes the usual display: lateral side up on the CC, superior side up on the MLO.
 The MLO is oblique, so the clock position is an estimate, as when a reader works it out from the
 films. The magnet pulls the crosshair to the
 brightest spot nearby. Findings shows the Duke lesion boxes

@@ -5,7 +5,7 @@ from typing import Any
 import pandas as pd
 
 from pinpoint_data.sources import View
-from pinpoint_data.volume import Box
+from pinpoint_data.volume import Box, Point
 
 SOURCE = {
     "collection": "Breast-Cancer-Screening-DBT",
@@ -15,7 +15,13 @@ SOURCE = {
 
 
 def view_entry(
-    view: View, file: str, rotate: bool, crop: Box, focus: dict[str, Any], boxes: pd.DataFrame
+    view: View,
+    file: str,
+    rotate: bool,
+    crop: Box,
+    nipple: Point,
+    focus: dict[str, Any],
+    boxes: pd.DataFrame,
 ) -> dict[str, Any]:
     """Coordinates follow Duke: whole frame, after the 180-degree rotation when `rotate` is set."""
     own = boxes[(boxes.StudyUID == view.study) & (boxes.View == view.code)]
@@ -26,6 +32,7 @@ def view_entry(
         "file": file,
         "rotate180": rotate,
         "crop": crop._asdict(),
+        "nipple": nipple._asdict(),
         "focus": focus,
         "findings": [
             {

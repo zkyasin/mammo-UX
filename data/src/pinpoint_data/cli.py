@@ -15,7 +15,7 @@ from pinpoint_data.cases import STUDIES
 from pinpoint_data.focus import BLOCK, focus
 from pinpoint_data.manifest import manifest, view_entry
 from pinpoint_data.sources import download, read_boxes, read_views
-from pinpoint_data.volume import breast_box, needs_rotation
+from pinpoint_data.volume import breast_box, needs_rotation, nipple
 
 CARD = Path(__file__).with_name("card.md")
 
@@ -44,6 +44,7 @@ def build(out: Path, cache: Path) -> None:
             file,
             rotate,
             crop,
+            nipple(upright, view.laterality),
             {"file": focus_file, "block": BLOCK, "width": width, "height": height},
             boxes,
         )

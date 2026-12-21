@@ -24,6 +24,8 @@ export interface CaseView {
   readonly file: string;
   readonly rotate180: boolean;
   readonly crop: Box;
+  /** The breast's point farthest from the chest wall: the nipple in a well positioned view. */
+  readonly nipple: { readonly x: number; readonly y: number };
   /** Where each block of 16 x 16 pixels is in focus. */
   readonly focus: {
     readonly file: string;

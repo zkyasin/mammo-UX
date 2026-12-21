@@ -4,6 +4,7 @@ import argparse
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pydicom
@@ -11,6 +12,7 @@ from huggingface_hub import HfApi
 
 from pinpoint_data import dicom
 from pinpoint_data.cases import STUDIES
+from pinpoint_data.focus import BLOCK, focus
 from pinpoint_data.manifest import manifest, view_entry
 from pinpoint_data.sources import download, read_boxes, read_views
 from pinpoint_data.volume import breast_box, needs_rotation
@@ -27,13 +29,27 @@ def build(out: Path, cache: Path) -> None:
         ds = pydicom.dcmread(source)
         pixels = dicom.frames(ds)
         rotate = needs_rotation(pixels[0], view.laterality)
-        crop = breast_box(np.rot90(pixels, 2, axes=(1, 2)) if rotate else pixels)
+        upright = np.rot90(pixels, 2, axes=(1, 2)) if rotate else pixels
+        crop = breast_box(upright)
         file = f"{view.study}/{view.code}.dcm"
         dicom.transcode(ds, pixels, out / file)
         if not np.array_equal(dicom.decode(out / file), pixels):
             raise RuntimeError(f"{file} does not decode to its source pixels")
-        entries[view] = view_entry(view, file, rotate, crop, boxes)
-        print(f"{file}: {len(pixels)} frames, {(out / file).stat().st_size >> 20} MB")
+        slices, confidence = focus(upright)
+        focus_file = f"{view.study}/{view.code}.focus"
+        (out / focus_file).write_bytes(slices.tobytes() + confidence.tobytes())
+        height, width = slices.shape
+        entry = view_entry(
+            view,
+            file,
+            rotate,
+            crop,
+            {"file": focus_file, "block": BLOCK, "width": width, "height": height},
+            boxes,
+        )
+        entries[view] = entry
+        size = (out / file).stat().st_size >> 20
+        print(f"{file}: {len(pixels)} frames, {size} MB, focus off by {misses(slices, entry)}")
     (out / "manifest.json").write_text(json.dumps(manifest(entries), indent=2) + "\n")
     shutil.copy(CARD, out / "README.md")
 
@@ -51,6 +67,17 @@ def fixture(source: Path, out: Path) -> None:
     ds.PerFrameFunctionalGroupsSequence = ds.PerFrameFunctionalGroupsSequence[z - 1 : z + 2]
     dicom.transcode(ds, crop, out / "fixture.dcm")
     crop.astype("<u2").tofile(out / "fixture.u16")
+
+
+def misses(slices: np.ndarray, entry: dict[str, Any]) -> list[int]:
+    """How many frames the focus at each lesion's center is from its annotated central slice."""
+    return [
+        abs(
+            int(slices[(f["y"] + f["height"] // 2) // BLOCK, (f["x"] + f["width"] // 2) // BLOCK])
+            - f["slice"]
+        )
+        for f in entry["findings"]
+    ]
 
 
 def publish(out: Path, repo: str) -> None:

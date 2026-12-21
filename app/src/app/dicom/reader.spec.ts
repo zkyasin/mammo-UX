@@ -30,6 +30,7 @@ describe('describe', () => {
       inverted: false,
       rescale: { slope: 1, intercept: 0 },
       window: { center: 512, width: 512, fn: 'LINEAR' },
+      thickness: 64,
     });
     expect(frames).toHaveLength(3);
     expect(frames.at(-1)!.offset + frames.at(-1)!.length).toBeLessThanOrEqual(fixture.length);

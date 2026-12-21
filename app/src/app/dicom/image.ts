@@ -21,6 +21,8 @@ export interface ImageInfo {
   readonly inverted: boolean;
   readonly rescale: { readonly slope: number; readonly intercept: number };
   readonly window?: Voi;
+  /** The compressed breast's thickness, in millimetres, when the header gives it. */
+  readonly thickness?: number;
 }
 
 /** Byte range of one compressed frame in the file, item header included. */
@@ -53,6 +55,8 @@ const T = {
   frameVoiLut: 0x00289132,
   pixelValueTransformation: 0x00289145,
   sharedFunctionalGroups: 0x52009229,
+  xray3dAcquisition: 0x00189507,
+  bodyPartThickness: 0x001811a0,
   extendedOffsetTable: 0x7fe00001,
   extendedOffsetTableLengths: 0x7fe00002,
 } satisfies Record<string, Tag>;
@@ -97,6 +101,7 @@ export function describe({ dataSet: ds, transferSyntax, fragments }: Header): {
         intercept: value(T.pixelValueTransformation, T.rescaleIntercept) ?? 0,
       },
       window: voi && voiWindow(voi),
+      thickness: ds.item(T.xray3dAcquisition)?.number(T.bodyPartThickness),
     },
     frames: offsets.map((offset, i) => ({ offset: fragments + offset, length: 8 + lengths[i] })),
   };

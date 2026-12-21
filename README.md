@@ -8,6 +8,9 @@ It is a research prototype: not a medical device, not for clinical use.
 
 **Demo:** https://zkyasin.github.io/mammo-UX/ (best on a tablet; mouse, trackpad and keyboard work too)
 
+**Design notes:** [DESIGN.md](DESIGN.md) gives the reasons behind each interaction, the alternatives
+the lab compares, and the HCI work they build on.
+
 ![The four views of a study, with a lesion targeted on the right CC and MLO, and its location](docs/reading.jpg)
 
 ## What it explores

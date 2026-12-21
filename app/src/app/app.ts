@@ -29,8 +29,14 @@ import { Reading } from './reading/reading';
           </button>
         }
       </nav>
-      <a class="source" href="https://doi.org/10.7937/E4WT-CD02" target="_blank" rel="noopener">
-        Duke Breast Cancer Screening DBT · CC BY-NC 4.0
+      <a
+        class="source"
+        href="https://doi.org/10.7937/E4WT-CD02"
+        target="_blank"
+        rel="noopener"
+        title="Duke Breast Cancer Screening DBT"
+      >
+        Duke BCS-DBT · CC BY-NC 4.0
       </a>
     </header>
     @if (selected(); as study) {
@@ -56,7 +62,7 @@ import { Reading } from './reading/reading';
   styles: `
     :host {
       display: grid;
-      grid-template-rows: auto 1fr;
+      grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
       height: 100%;
     }
     header {
@@ -74,6 +80,7 @@ import { Reading } from './reading/reading';
     }
     nav {
       display: flex;
+      flex-shrink: 0;
       gap: 4px;
     }
     button {
@@ -93,6 +100,7 @@ import { Reading } from './reading/reading';
     }
     .source {
       margin-left: auto;
+      white-space: nowrap;
       color: var(--muted);
       font-size: 12px;
       text-decoration: none;

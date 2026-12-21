@@ -29,66 +29,72 @@ const AIM: { id: AimVariant; label: string }[] = [
   selector: 'app-toolbar',
   imports: [Histogram, Hold],
   template: `
-    @if (contrast() === 'thumb') {
-      <app-hold (held)="thumb.emit($event)" />
-    }
-    <app-histogram
-      [counts]="counts()"
-      [max]="max()"
-      [voi]="voi()"
-      (voiChange)="voiChange.emit($event)"
-    />
-    <output>L {{ round(voi().center) }} · W {{ round(voi().width) }}</output>
-    <button type="button" (click)="restore.emit()">Reset</button>
-    <span class="spacer"></span>
-    <div role="group" aria-label="Layout">
-      <span class="name">Show</span>
-      @for (v of arrangements; track v.id) {
-        <button
-          type="button"
-          [attr.aria-pressed]="arrangement() === v.id"
-          (click)="arrangement.set(v.id)"
-        >
-          {{ v.label }}
-        </button>
+    <div class="window">
+      @if (contrast() === 'thumb') {
+        <app-hold (held)="thumb.emit($event)" />
       }
+      <app-histogram
+        [counts]="counts()"
+        [max]="max()"
+        [voi]="voi()"
+        (voiChange)="voiChange.emit($event)"
+      />
+      <output>L {{ round(voi().center) }} · W {{ round(voi().width) }}</output>
+      <button type="button" (click)="restore.emit()">Reset</button>
     </div>
-    <div role="group" aria-label="Contrast gesture">
-      <span class="name">Contrast</span>
-      @for (v of contrasts; track v.id) {
-        <button
-          type="button"
-          [attr.aria-pressed]="contrast() === v.id"
-          (click)="contrast.set(v.id)"
-        >
-          {{ v.label }}
+    <div class="controls">
+      <div role="group" aria-label="Layout">
+        <span class="name">Show</span>
+        @for (v of arrangements; track v.id) {
+          <button
+            type="button"
+            [attr.aria-pressed]="arrangement() === v.id"
+            (click)="arrangement.set(v.id)"
+          >
+            {{ v.label }}
+          </button>
+        }
+      </div>
+      <div role="group" aria-label="Contrast gesture">
+        <span class="name">Contrast</span>
+        @for (v of contrasts; track v.id) {
+          <button
+            type="button"
+            [attr.aria-pressed]="contrast() === v.id"
+            (click)="contrast.set(v.id)"
+          >
+            {{ v.label }}
+          </button>
+        }
+      </div>
+      <div role="group" aria-label="Aiming">
+        <span class="name">Aim</span>
+        @for (v of aims; track v.id) {
+          <button type="button" [attr.aria-pressed]="aim() === v.id" (click)="aim.set(v.id)">
+            {{ v.label }}
+          </button>
+        }
+        <button type="button" [attr.aria-pressed]="magnet()" (click)="magnet.set(!magnet())">
+          Magnet
         </button>
-      }
-    </div>
-    <div role="group" aria-label="Aiming">
-      <span class="name">Aim</span>
-      @for (v of aims; track v.id) {
-        <button type="button" [attr.aria-pressed]="aim() === v.id" (click)="aim.set(v.id)">
-          {{ v.label }}
-        </button>
-      }
-      <button type="button" [attr.aria-pressed]="magnet()" (click)="magnet.set(!magnet())">
-        Magnet
+      </div>
+      <button type="button" [attr.aria-pressed]="findings()" (click)="findings.set(!findings())">
+        Findings
+      </button>
+      <button type="button" [attr.aria-pressed]="coverage()" (click)="coverage.set(!coverage())">
+        Coverage
       </button>
     </div>
-    <button type="button" [attr.aria-pressed]="findings()" (click)="findings.set(!findings())">
-      Findings
-    </button>
-    <button type="button" [attr.aria-pressed]="coverage()" (click)="coverage.set(!coverage())">
-      Coverage
-    </button>
   `,
   styles: `
     :host {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
-      height: 64px;
+      gap: 4px 12px;
+      min-height: 64px;
+      padding-block: 8px;
+      box-sizing: border-box;
       padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
       background: var(--surface);
       border-top: 1px solid var(--line);
@@ -101,8 +107,16 @@ const AIM: { id: AimVariant; label: string }[] = [
     output {
       min-width: 104px;
     }
-    .spacer {
-      flex: 1;
+    .window,
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 12px;
+    }
+    .controls {
+      margin-left: auto;
+      justify-content: flex-end;
     }
     [role='group'] {
       display: flex;

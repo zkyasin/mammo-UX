@@ -84,7 +84,7 @@ const NAMES = ['−15°', '+15°'];
   styles: `
     :host {
       display: grid;
-      grid-template-rows: auto 1fr;
+      grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
       min-height: 0;
     }
     nav {
@@ -116,8 +116,13 @@ const NAMES = ['−15°', '+15°'];
     }
     .body {
       display: grid;
-      grid-template-columns: 1fr minmax(280px, 32%);
+      grid-template-columns: minmax(0, 1fr) minmax(280px, 32%);
       min-height: 0;
+    }
+    @media (orientation: portrait) {
+      .body {
+        grid-template: minmax(0, 1fr) minmax(240px, 36%) / minmax(0, 1fr);
+      }
     }
     .stage {
       position: relative;

@@ -25,6 +25,8 @@ const MOMENTUM = 0.3;
 const ZOOM_MOMENTUM = 0.1;
 /** Time constant of programmatic moves (double tap, keys), in seconds. */
 const SETTLE = 0.08;
+/** Time constant of a move to a new layout, in seconds. */
+const RELAYOUT = 0.09;
 /** A release this close to a zoom stop (in natural log of the scale) lands on it. */
 const SNAP = 0.2;
 /** Velocity is measured over the last part of a gesture, in milliseconds. */
@@ -112,6 +114,18 @@ export class Camera {
   /** Toggle between the fitted view and one image pixel per device pixel around `anchor`. */
   toggleOnePixel(anchor: Point): void {
     this.zoomTo(this.magnified ? this.placement.fit.sx : this.placement.onePixel, anchor);
+  }
+
+  /** Start where an image was shown before and glide to the fitted view: when the layout
+   *  changes, each view seems to move to its new place. */
+  glideFrom(t: Transform): void {
+    const { fit } = this.placement;
+    this.scale.set(Math.log(t.sx));
+    this.x.set(t.tx);
+    this.y.set(t.ty);
+    this.scale.animate(Math.log(fit.sx), 0, 1 / RELAYOUT);
+    this.x.animate(fit.tx, 0, 1 / RELAYOUT);
+    this.y.animate(fit.ty, 0, 1 / RELAYOUT);
   }
 
   /** Move at once, for wheels and keys: zoom by `factor` around `anchor`, then pan by `delta`. */

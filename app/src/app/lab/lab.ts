@@ -1,23 +1,16 @@
-import { Component, computed, input, signal } from '@angular/core';
+import { Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 
-import { Study } from '../dataset';
-import { Aimed, Reading, Trial } from '../reading/reading';
-import { order, Result, shuffle, summary, Target, targets, toCsv } from './protocol';
+import { Dataset, Study } from '../dataset';
+import { Outcome, Reading } from '../reading/reading';
+import { Result, Step, summary, Task, toCsv } from './protocol';
+import { AIMING, TASKS } from './tasks';
 
-const PER_CONDITION = 8;
-const STORE = 'pinpoint.results';
-const SESSIONS = 'pinpoint.sessions';
 /** The shot grouping spans this many image pixels either side of the target. */
 const SPREAD = 60;
 
-interface Step {
-  readonly condition: ReturnType<typeof order>[number];
-  readonly target: Target;
-}
-
 /**
- * The aiming task: the same targets, aimed at with each technique in the order of a Latin square
- * row, one session after another. Results stay on this device and export as CSV.
+ * The lab: a task's trials, done with each of its techniques in the order of a Latin square row,
+ * one session after another. Results stay on this device and export as CSV.
  */
 @Component({
   selector: 'app-lab',
@@ -25,25 +18,29 @@ interface Step {
   template: `
     @if (step(); as s) {
       <p class="progress">
-        <strong>{{ s.condition.label }}</strong> · target {{ (index() % perCondition) + 1 }} of
-        {{ perCondition }} · aim at the blue ring, lift, then slide from the mark to confirm
+        <strong>{{ s.condition.label }}</strong> · trial {{ index() + 1 }} of {{ steps().length }} ·
+        {{ task().instruction }}
       </p>
       <app-reading
-        [study]="study()"
-        [trial]="trial()"
-        [aimVariant]="s.condition.aim"
-        [magnet]="s.condition.magnet"
-        (aimed)="record($event)"
+        [study]="s.study"
+        [trial]="s.trial"
+        [aimVariant]="s.condition.settings.aim"
+        [magnet]="s.condition.settings.magnet"
+        [contrastVariant]="s.condition.settings.contrast"
+        [focusOnTap]="s.condition.settings.focusOnTap"
+        (done)="record($event)"
       />
     } @else {
       <section>
-        <h1>Aiming task</h1>
-        <p>
-          {{ perCondition }} targets on {{ study().id }}, aimed at with each technique: direct
-          touch, the loupe, and the loupe with its magnet, in the order of session
-          {{ session() + 1 }}. Zoom and pan as you like; the time runs from the first touch to the
-          confirmation.
-        </p>
+        <div role="group" aria-label="Task">
+          @for (t of tasks; track t.id) {
+            <button type="button" [attr.aria-pressed]="task() === t" (click)="task.set(t)">
+              {{ t.title }}
+            </button>
+          }
+        </div>
+        <h1>{{ task().title }} task</h1>
+        <p>{{ task().about }}</p>
         <button type="button" class="primary" (click)="start()">
           Start session {{ session() + 1 }}
         </button>
@@ -52,21 +49,23 @@ interface Step {
           <div class="rows">
             @for (row of rows(); track row.condition.id) {
               <figure>
-                <svg
-                  viewBox="-60 -60 120 120"
-                  role="img"
-                  [attr.aria-label]="row.condition.label + ' shot grouping'"
-                >
-                  <circle r="0.5" class="center" />
-                  <circle [attr.r]="row.error" class="median" />
-                  @for (shot of shots(row.condition.id); track $index) {
-                    <circle [attr.cx]="shot.x" [attr.cy]="shot.y" r="1.6" class="shot" />
-                  }
-                </svg>
+                @if (task() === aiming) {
+                  <svg
+                    viewBox="-60 -60 120 120"
+                    role="img"
+                    [attr.aria-label]="row.condition.label + ' shot grouping'"
+                  >
+                    <circle r="0.5" class="center" />
+                    <circle [attr.r]="row.error" class="median" />
+                    @for (shot of shots(row.condition.id); track $index) {
+                      <circle [attr.cx]="shot.x" [attr.cy]="shot.y" r="1.6" class="shot" />
+                    }
+                  </svg>
+                }
                 <figcaption>
                   <strong>{{ row.condition.label }}</strong><br />
-                  median {{ row.error.toFixed(1) }} px · {{ row.seconds.toFixed(1) }} s ·
-                  {{ row.n }} trials
+                  median {{ row.error.toFixed(1) }} {{ task().unit }} ·
+                  {{ row.seconds.toFixed(1) }} s · {{ row.n }} trials
                 </figcaption>
               </figure>
             }
@@ -124,6 +123,20 @@ interface Step {
       color: #000;
       font-weight: 600;
     }
+    [role='group'] {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 24px;
+    }
+    [role='group'] button {
+      height: 32px;
+      border: 0;
+      color: var(--muted);
+    }
+    [role='group'] button[aria-pressed='true'] {
+      background: var(--line);
+      color: var(--ink);
+    }
     .rows {
       display: flex;
       gap: 24px;
@@ -155,52 +168,47 @@ interface Step {
 export class Lab {
   readonly study = input.required<Study>();
 
-  protected readonly perCondition = PER_CONDITION;
-  protected readonly session = signal(Number(localStorage.getItem(SESSIONS) ?? 0));
-  protected readonly results = signal<Result[]>(JSON.parse(localStorage.getItem(STORE) ?? '[]'));
-  private readonly steps = signal<Step[]>([]);
+  private readonly dataset = inject(Dataset);
+  protected readonly tasks = TASKS;
+  protected readonly aiming = AIMING;
+  protected readonly task = signal<Task>(AIMING);
+  protected readonly session = linkedSignal(() =>
+    Number(localStorage.getItem(key(this.task(), 'sessions')) ?? 0),
+  );
+  protected readonly results = linkedSignal<Result[]>(() =>
+    JSON.parse(localStorage.getItem(key(this.task(), 'results')) ?? '[]'),
+  );
+  protected readonly steps = signal<Step[]>([]);
   protected readonly index = signal(0);
   protected readonly step = computed<Step | undefined>(() => this.steps()[this.index()]);
-  protected readonly trial = computed<Trial | undefined>(() => {
-    const step = this.step();
-    return step && { id: this.index(), ...step.target };
-  });
-  protected readonly rows = computed(() => summary(this.results()));
+  protected readonly rows = computed(() => summary(this.task().conditions, this.results()));
 
   protected start(): void {
-    const session = this.session();
-    const points = targets(this.study().views, PER_CONDITION, session + 1);
-    this.steps.set(
-      order(session).flatMap((condition, k) =>
-        shuffle(points, session * 10 + k).map((target) => ({ condition, target })),
-      ),
-    );
+    this.steps.set(this.task().plan(this.session(), this.study(), this.dataset.studies.value()));
     this.index.set(0);
   }
 
-  protected record(aimed: Aimed): void {
+  protected record(outcome: Outcome): void {
     const step = this.step();
     if (!step) return;
-    const { target, condition } = step;
+    const { error, details } = step.score(outcome);
     const result: Result = {
       session: this.session(),
-      study: this.study().id,
-      condition: condition.id,
+      study: step.study.id,
+      condition: step.condition.id,
       trial: this.index(),
-      view: this.study().views[target.view].view,
-      targetX: round(target.x),
-      targetY: round(target.y),
-      aimedX: round(aimed.x),
-      aimedY: round(aimed.y),
-      error: round(Math.hypot(aimed.x - target.x, aimed.y - target.y)),
-      seconds: round((aimed.end - aimed.start) / 1000),
+      view: step.study.views[step.trial.view].view,
+      error: round(error),
+      seconds: round((outcome.end - outcome.start) / 1000),
+      details: Object.fromEntries(Object.entries(details).map(([k, v]) => [k, round(v)])),
     };
+    const task = this.task();
     this.results.update((results) => [...results, result]);
-    localStorage.setItem(STORE, JSON.stringify(this.results()));
+    localStorage.setItem(key(task, 'results'), JSON.stringify(this.results()));
     if (this.index() + 1 < this.steps().length) return this.index.update((i) => i + 1);
     this.steps.set([]);
     this.session.update((s) => s + 1);
-    localStorage.setItem(SESSIONS, String(this.session()));
+    localStorage.setItem(key(task, 'sessions'), String(this.session()));
   }
 
   /** Each aim's offset from its target, clipped to the plot. */
@@ -208,16 +216,24 @@ export class Lab {
     const clip = (v: number) => Math.max(-SPREAD, Math.min(SPREAD, v));
     return this.results()
       .filter((r) => r.condition === condition)
-      .map((r) => ({ x: clip(r.aimedX - r.targetX), y: clip(r.aimedY - r.targetY) }));
+      .map(({ details: d }) => ({
+        x: clip(d['aimedX'] - d['targetX']),
+        y: clip(d['aimedY'] - d['targetY']),
+      }));
   }
 
   protected download(): void {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([toCsv(this.results())], { type: 'text/csv' }));
-    link.download = 'pinpoint-aiming.csv';
+    link.download = `pinpoint-${this.task().id}.csv`;
     link.click();
     URL.revokeObjectURL(link.href);
   }
+}
+
+/** Where a task's results and session count stay on this device. */
+function key(task: Task, what: 'results' | 'sessions'): string {
+  return `pinpoint.${task.id}.${what}`;
 }
 
 function round(value: number): number {

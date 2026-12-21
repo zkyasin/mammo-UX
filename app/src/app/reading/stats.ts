@@ -79,3 +79,25 @@ export function brightest(
   }
   return best;
 }
+
+/**
+ * How far apart two linear windows draw the values counted in `counts`, equal bins over
+ * [0, max): the mean difference in gray level, from 0 (the same picture) to 1 (black for white).
+ */
+export function grayGap(
+  counts: Uint32Array,
+  max: number,
+  a: { center: number; width: number },
+  b: { center: number; width: number },
+): number {
+  const gray = (value: number, { center, width }: typeof a) =>
+    Math.min(1, Math.max(0, (value - center) / width + 0.5));
+  let gap = 0;
+  let total = 0;
+  counts.forEach((count, i) => {
+    const value = ((i + 0.5) * max) / counts.length;
+    gap += count * Math.abs(gray(value, a) - gray(value, b));
+    total += count;
+  });
+  return total ? gap / total : 0;
+}

@@ -1,4 +1,4 @@
-import { brightest, histogram, windowOf } from './stats';
+import { brightest, grayGap, histogram, windowOf } from './stats';
 
 // A 4 x 2 frame: a background column, then values 100 to 600.
 const pixels = Uint16Array.from([0, 100, 200, 300, 0, 400, 500, 600]);
@@ -45,5 +45,19 @@ describe('brightest', () => {
     const frame = new Uint16Array(20 * 20).fill(100);
     frame[18 * 20 + 18] = 1000;
     expect(brightest(frame, 20, 20, 5, 5, 3)).toEqual({ x: 5.5, y: 5.5 });
+  });
+});
+
+describe('grayGap', () => {
+  const counts = Uint32Array.from([1, 1, 1, 1]);
+  const window = { center: 512, width: 1024 };
+
+  it('is nought for the same window', () => {
+    expect(grayGap(counts, 1024, window, window)).toBe(0);
+  });
+
+  it('measures a shift in gray level over the counted values', () => {
+    // Moving the window by an eighth of its width brightens every value by an eighth.
+    expect(grayGap(counts, 1024, window, { center: 384, width: 1024 })).toBeCloseTo(0.125);
   });
 });

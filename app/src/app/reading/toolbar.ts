@@ -4,6 +4,7 @@ import { Voi } from '../dicom/image';
 import { AimVariant } from '../motion/aim';
 import { ContrastVariant } from '../motion/gestures';
 import { Histogram } from './histogram';
+import { Hold } from './hold';
 
 const CONTRAST: { id: ContrastVariant; label: string }[] = [
   { id: 'slide', label: 'Slide' },
@@ -26,18 +27,10 @@ const AIM: { id: AimVariant; label: string }[] = [
 /** The window and its histogram, and the interaction variants in use. */
 @Component({
   selector: 'app-toolbar',
-  imports: [Histogram],
+  imports: [Histogram, Hold],
   template: `
     @if (contrast() === 'thumb') {
-      <button
-        type="button"
-        class="thumb"
-        (pointerdown)="hold($event, true)"
-        (pointerup)="hold($event, false)"
-        (pointercancel)="hold($event, false)"
-      >
-        Hold
-      </button>
+      <app-hold (held)="thumb.emit($event)" />
     }
     <app-histogram
       [counts]="counts()"
@@ -133,16 +126,6 @@ const AIM: { id: AimVariant; label: string }[] = [
       background: var(--line);
       color: var(--ink);
     }
-    .thumb {
-      width: 56px;
-      height: 48px;
-      background: var(--line);
-      color: var(--ink);
-      touch-action: none;
-    }
-    .thumb:active {
-      background: var(--accent);
-    }
   `,
 })
 export class Toolbar {
@@ -167,9 +150,4 @@ export class Toolbar {
   protected readonly contrasts = CONTRAST;
   protected readonly aims = AIM;
   protected readonly round = Math.round;
-
-  protected hold(event: PointerEvent, held: boolean): void {
-    if (held) (event.currentTarget as Element).setPointerCapture(event.pointerId);
-    this.thumb.emit(held);
-  }
 }

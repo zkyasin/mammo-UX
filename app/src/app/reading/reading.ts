@@ -35,24 +35,38 @@ import { Area, hang, Layout } from './layout';
 import { rotate, toStored } from './orientation';
 import { Pane } from './pane';
 import { BLOCK, Coverage } from './coverage';
-import { brightest, histogram, windowOf } from './stats';
+import { brightest, grayGap, histogram, windowOf } from './stats';
+import { Hold } from './hold';
 import { Arrangement, Toolbar } from './toolbar';
 
-/** A point to aim at in a lab trial, in image pixels of one view. */
-export interface Trial {
-  readonly id: number;
-  readonly view: number;
-  readonly x: number;
-  readonly y: number;
-}
+/** A lab trial on one view, in image pixels of that view. */
+export type Trial =
+  /** Aim at a point and confirm the target. */
+  | { readonly task: 'aim'; readonly view: number; readonly x: number; readonly y: number }
+  /**
+   * Match a reference window, drawn on the upper half of the view: the header's window, moved by
+   * `shift` widths and scaled by `scale`.
+   */
+  | {
+      readonly task: 'contrast';
+      readonly view: number;
+      readonly shift: number;
+      readonly scale: number;
+    }
+  /** Bring the lesion ringed at a point into its sharpest frame. */
+  | { readonly task: 'depth'; readonly view: number; readonly x: number; readonly y: number };
 
-/** Where a trial's target was placed, and when the trial's first touch and confirmation came. */
-export interface Aimed {
-  readonly view: number;
-  readonly x: number;
-  readonly y: number;
+/** How a trial ended: when its first input and its end came, and the state of the view then. */
+export interface Outcome {
   readonly start: number;
   readonly end: number;
+  /** The confirmed target, which ends an aiming trial. */
+  readonly target?: ImagePoint;
+  readonly window: Voi;
+  /** In a contrast trial, the reference and the mean gap in gray level to it, from 0 to 1. */
+  readonly reference?: Voi;
+  readonly gap?: number;
+  readonly frame: number;
 }
 
 /** A fitted window looks at the tissue within this distance of the fingers, in CSS pixels. */
@@ -98,7 +112,7 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
  */
 @Component({
   selector: 'app-reading',
-  imports: [Toolbar],
+  imports: [Toolbar, Hold],
   template: `
     <div class="stage" #stage>
       <canvas #canvas tabindex="0" role="img" [attr.aria-label]="description()"></canvas>
@@ -125,6 +139,18 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
       }
       @if (report(); as text) {
         <p class="report">{{ text }}</p>
+      }
+      @if (trial(); as t) {
+        @if (t.task === 'contrast') {
+          <span class="split">Reference</span>
+          <span class="split mine">Yours</span>
+          @if (contrastVariant() === 'thumb') {
+            <app-hold class="hold" (held)="gestures.thumb = $event" />
+          }
+        }
+        @if (t.task !== 'aim') {
+          <button type="button" class="done" (click)="finish($event.timeStamp)">Done</button>
+        }
       }
     </div>
     @if (!trial()) {
@@ -199,6 +225,40 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
       white-space: nowrap;
       pointer-events: none;
     }
+    .split {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      translate: -50% calc(-100% - 6px);
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--surface);
+      font-size: 13px;
+      font-weight: 600;
+      pointer-events: none;
+    }
+    .mine {
+      translate: -50% 6px;
+    }
+    .hold {
+      position: absolute;
+      left: 16px;
+      bottom: 16px;
+    }
+    .done {
+      position: absolute;
+      bottom: 16px;
+      left: 50%;
+      translate: -50% 0;
+      height: 44px;
+      padding: 0 28px;
+      border: 0;
+      border-radius: 22px;
+      background: var(--accent);
+      color: #000;
+      font: inherit;
+      font-weight: 600;
+    }
     .status {
       position: absolute;
       inset: auto 0 12px;
@@ -212,11 +272,14 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
 })
 export class Reading {
   readonly study = input.required<Study>();
-  /** In the lab: the point to aim at, which also shows its view alone and hides the toolbar. */
+  /** In the lab: what to do, on its view alone, without the toolbar. */
   readonly trial = input<Trial>();
-  readonly aimed = output<Aimed>();
+  readonly done = output<Outcome>();
   readonly aimVariant = model<AimVariant>('loupe');
   readonly magnet = model(false);
+  readonly contrastVariant = model<ContrastVariant>('slide');
+  /** Whether a tap jumps to the frame where the tapped tissue is sharpest. */
+  readonly focusOnTap = input(true);
 
   private readonly dataset = inject(Dataset);
   private readonly decoder = inject(Decoder);
@@ -247,14 +310,16 @@ export class Reading {
     scrub: (point, time) => this.scrub(point, time),
     releaseScrub: (time) => this.panes()[this.scrubbing]?.release(time),
     slab: (spread) => this.setSlab(spread),
-    tap: (point) => this.focusAt(point),
+    tap: (point) => {
+      if (this.focusOnTap()) this.focusAt(point);
+    },
     changed: () => this.loop.invalidate(),
   });
   /** The pane being read, which keeps more frames decoded, and the one whose rail is held. */
   private reading = 0;
   private scrubbing = -1;
   private note?: { point: Point; text: string; time: number };
-  /** When the current trial's first touch came. */
+  /** When the current trial's first input came. */
   private trialStart?: number;
 
   private readonly area = signal<Area>({ width: 0, height: 0 });
@@ -263,7 +328,6 @@ export class Reading {
   protected readonly error = signal('');
   protected readonly perf = signal<{ fps: number; p95: number } | undefined>(undefined);
   protected readonly arrangement = signal<Arrangement>('all');
-  protected readonly contrastVariant = signal<ContrastVariant>('slide');
   protected readonly findings = signal(false);
   protected readonly showCoverage = signal(false);
   /** Coverage of each view and the screen's share of breast, while coverage shows. */
@@ -394,15 +458,23 @@ export class Reading {
       this.loop.invalidate();
     });
 
-    // A new trial starts from a clean slate: no target, the view fitted, the clock not started.
+    // A new trial starts from a clean slate: no target, the view fitted at its central frame and
+    // the header's window, the clock not started.
     effect(() => {
       const trial = this.trial();
       untracked(() => {
         this.aim.cancel();
         this.aim.targets = [];
         this.trialStart = undefined;
-        const camera = trial && this.cameras()[trial.view];
+        if (!trial) return;
+        const camera = this.cameras()[trial.view];
         camera?.zoomTo(camera.placement.fit.sx);
+        for (const pane of this.panes()) {
+          pane.slab = 1;
+          if (pane.info) pane.slice.set(Math.floor(pane.info.frames / 2));
+        }
+        const info = this.ready()[0]?.info;
+        if (info) this.contrast.set(defaultVoi(info));
         this.loop.invalidate();
       });
     });
@@ -421,6 +493,7 @@ export class Reading {
     this.contrast.step(dt);
     const voi = this.contrast.value;
     this.voi.set(voi);
+    const reference = this.reference();
     panes.forEach((pane, i) => {
       const visible = cameras[i] && this.visible(pane, cameras[i]);
       if (visible && cameras[i].magnified) pane.coverage?.mark(visible);
@@ -430,15 +503,16 @@ export class Reading {
     const layers = panes.flatMap((pane, i): Layer[] => {
       const camera = cameras[i];
       if (!camera || !pane.texture || !pane.info) return [];
-      return [
-        {
-          texture: pane.texture,
-          info: pane.info,
-          cell: camera.placement.cell,
-          transform: rotate(camera.transform, pane.view.rotate180, pane.info),
-          voi,
-        },
-      ];
+      const layer: Layer = {
+        texture: pane.texture,
+        info: pane.info,
+        cell: camera.placement.cell,
+        transform: rotate(camera.transform, pane.view.rotate180, pane.info),
+        voi,
+      };
+      if (!reference || i !== this.trial()?.view) return [layer];
+      const upper = { ...layer.cell, height: layer.cell.height / 2 };
+      return [layer, { ...layer, cell: upper, voi: reference }];
     });
 
     const aimed = this.aim.point();
@@ -507,6 +581,7 @@ export class Reading {
       unseen: this.showCoverage() ? this.unseen() : [],
       goal: this.goal(),
       ...this.triangulation(),
+      lines: this.divider(),
       rails: panes.flatMap((pane, i) => this.rail(pane, i) ?? []),
       note,
       loupe,
@@ -555,8 +630,10 @@ export class Reading {
     this.aim.confirm(time);
     const last = this.aim.targets.at(-1);
     if (!last) return;
-    if (this.trial()) {
-      return this.aimed.emit({ ...last, start: this.trialStart ?? time, end: time });
+    const trial = this.trial();
+    if (trial) {
+      if (trial.task === 'aim') this.done.emit(this.outcome(trial, time, last));
+      return;
     }
     const views = this.study().views;
     const side = views[last.view].laterality;
@@ -580,9 +657,49 @@ export class Reading {
     );
   }
 
+  /** End a contrast or depth trial. */
+  protected finish(time: number): void {
+    const trial = this.trial();
+    if (trial) this.done.emit(this.outcome(trial, time));
+  }
+
+  private outcome(trial: Trial, end: number, target?: ImagePoint): Outcome {
+    const pane = this.panes()[trial.view];
+    const window = this.contrast.value;
+    const reference = this.reference();
+    return {
+      start: this.trialStart ?? end,
+      end,
+      target,
+      window,
+      reference,
+      gap: reference && pane.counts && grayGap(pane.counts, this.max(), window, reference),
+      frame: pane.frame,
+    };
+  }
+
+  /** In a contrast trial, the window to match. */
+  private reference(): Voi | undefined {
+    const trial = this.trial();
+    const info = trial && this.panes()[trial.view].info;
+    if (trial?.task !== 'contrast' || !info) return undefined;
+    const voi = defaultVoi(info);
+    return { ...voi, center: voi.center + trial.shift * voi.width, width: voi.width * trial.scale };
+  }
+
+  /** In a contrast trial, the line between the reader's half of the view and the reference. */
+  private divider(): Marks['lines'] {
+    const trial = this.trial();
+    const cell = trial?.task === 'contrast' && this.cameras()[trial.view]?.placement.cell;
+    if (!cell) return [];
+    const y = cell.y + cell.height / 2;
+    // Short of the edges, where the rail and its frame number are.
+    return [{ from: { x: cell.x + 40, y }, to: { x: cell.x + cell.width - 40, y } }];
+  }
+
   private goal(): Point | undefined {
     const trial = this.trial();
-    return trial && this.toScreen(trial);
+    return trial && trial.task !== 'contrast' ? this.toScreen(trial) : undefined;
   }
 
   /** The part of a pane's stored frame on screen, or undefined when the view is hidden. */
@@ -792,6 +909,7 @@ export class Reading {
     on('pointerdown', (e) => (this.trialStart ??= e.timeStamp));
     on('wheel', (e) => {
       e.preventDefault();
+      this.trialStart ??= e.timeStamp;
       const camera = this.hit(at(e));
       if (!camera) return;
       this.gestures.active = camera;

@@ -30,8 +30,10 @@ Frames load nearest first around the one in view. The jump to the sharpest frame
 computed offline for each view, and shows its confidence. **Biopsy** plans on a simulated stereotactic pair of the chosen view, at −15 and +15 degrees: aim at
 the lesion on one image, then on the other, where the aim is held on the line the lesion must lie
 on. The sideways gap gives its height above the detector, compared with the Duke central slice.
-The pair is computed from the tomosynthesis frames, in an assumed geometry described in the dataset
-card.
+A 3D view shows the approach: the compressed breast (thickness from the header) on the detector,
+the paddle open over the target, the needle, and the margin left between its tip, once fired, and
+the detector. The pair is computed from the tomosynthesis frames, in an assumed geometry described
+in the dataset card.
 
 The location assumes the usual display: lateral side up on the CC, superior side up on the MLO.
 The MLO is oblique, so the clock position is an estimate, as when a reader works it out from the

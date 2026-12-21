@@ -126,6 +126,24 @@ export class Renderer {
     return { texture, width, height };
   }
 
+  /** Show other pixels of the same size in a texture. */
+  update({ texture, width, height }: ImageTexture, pixels: Uint16Array): void {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      0,
+      0,
+      width,
+      height,
+      gl.RED_INTEGER,
+      gl.UNSIGNED_SHORT,
+      pixels,
+    );
+  }
+
   release({ texture }: ImageTexture): void {
     this.gl.deleteTexture(texture);
   }

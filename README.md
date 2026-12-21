@@ -8,10 +8,51 @@ It is a research prototype: not a medical device, not for clinical use.
 
 **Demo:** https://zkyasin.github.io/mammo-UX/ (best on a tablet; mouse, trackpad and keyboard work too)
 
-## Interactions
+![The four views of a study, with a lesion targeted on the right CC and MLO, and its location](docs/reading.jpg)
 
-The four views of a study hang back to back at the chest wall, at the same physical size, as the
-IHE Mammography Image profile asks. Each one can be moved on its own.
+## What it explores
+
+**Reading.** The four views of a study hang back to back at the chest wall, at the same physical
+size, as the IHE Mammography Image profile asks, and each can be moved on its own. Pan, zoom and
+frame scrolling keep their momentum and settle on the fitted view or on one image pixel per screen
+pixel. A rail along the outer edge of each view moves through the tomosynthesis frames; tapping
+the tissue jumps to the frame where it is sharpest, from a focus map computed offline, and shows
+how sure the map is. Contrast has three gestures to compare: a two-finger slide, one finger while
+the thumb holds a button, and a two-finger tap that fits the window to the tissue under it.
+Coverage tints the breast not yet seen at full resolution.
+
+**Locating.** Holding a finger still opens a loupe above it, so the finger never hides the point;
+a second finger turned around the first sets the magnification, and an optional magnet pulls the
+crosshair to the brightest spot nearby. Lifting proposes the point, sliding from it confirms. A
+pen aims at once while fingers keep moving the image. A target on a CC draws, on the MLO of the
+same breast, the arc at the same distance from the nipple; a second target there gives the clock
+position, quadrant, depth third and distance to the nipple.
+
+<img src="docs/loupe.jpg" alt="The loupe open over the left MLO, at 5.1 times" width="500">
+
+**Biopsy.** A simulated stereotactic pair of the chosen view, at −15 and +15 degrees: aim at the
+lesion on one image, then on the other, where the aim is held on the line the lesion must lie on.
+The sideways gap gives its height above the detector, compared with the Duke central slice. A 3D
+view shows the approach: the compressed breast (thickness from the header) on the detector, the
+paddle open over the target, the needle, and the margin left between its tip, once fired, and the
+detector. The target exports as a DICOM Comprehensive SR: its height, and a point on the
+tomosynthesis frame at that height, referenced by instance and frame.
+
+![The stereo pair with the lesion targeted on both images, its height, and the 3D approach](docs/biopsy.jpg)
+
+**Lab.** Three tasks, each comparing techniques in the order of a Latin square row that changes
+with every session. Time runs from the first touch to the confirmation or to Done. Results stay on
+the device and export as CSV, one file per task.
+
+| Task     | Compares                                           | Each trial                                                                                     | Error                                     |
+| -------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Aiming   | Direct touch, the loupe, the loupe and its magnet  | Aim at a ringed point and confirm; eight points per technique                                  | Image pixels, with a shot grouping        |
+| Contrast | Two-finger slide, thumb and finger, two-finger tap | Match a reference window drawn on the upper half of the view; eight windows per technique      | Mean gray-level gap over the breast, in % |
+| Depth    | The rail alone, tap to focus                       | Bring a ringed Duke lesion into its sharpest frame from the central one; half the lesions each | Frames from the one Duke annotated        |
+
+![A contrast trial: the reference window above, the reader's below](docs/lab.jpg)
+
+## Interactions
 
 | To                                                                 | Touch                                                                                                                                                                                                       | Mouse, trackpad, keyboard                                       |
 | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
@@ -27,37 +68,37 @@ IHE Mammography Image profile asks. Each one can be moved on its own.
 | Aim with a pen                                                     | The pen aims at once, while fingers keep moving the image                                                                                                                                                   |                                                                 |
 | Locate a lesion                                                    | Confirm a target on a CC: the MLO of the same breast shows the arc at the same distance from the nipple; confirm one there too to read the clock position, quadrant, depth third and distance to the nipple | The same with the mouse                                         |
 
-Frames load nearest first around the one in view. The jump to the sharpest frame uses a focus map
-computed offline for each view, and shows its confidence.
+`P` shows the frame rate; Findings shows the Duke lesion boxes and, for each confirmed target, its
+distance to the nearest box center.
 
-**Lab** runs three tasks, each comparing techniques in the order of a Latin square row that
-changes with every session. Results stay on the device and export as CSV, one file per task.
+## How it is built
 
-| Task     | Compares                                           | Each trial                                                                                     | Error                                     |
-| -------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| Aiming   | Direct touch, the loupe, the loupe and its magnet  | Aim at a ringed point and confirm; eight points per technique                                  | Image pixels, with a shot grouping        |
-| Contrast | Two-finger slide, thumb and finger, two-finger tap | Match a reference window drawn on the upper half of the view; eight windows per technique      | Mean gray-level gap over the breast, in % |
-| Depth    | The rail alone, tap to focus                       | Bring a ringed Duke lesion into its sharpest frame from the central one; half the lesions each | Frames from the one Duke annotated        |
+- **Streaming.** Every frame is stored as lossless HTJ2K in its own fragment. The app reads the
+  DICOM header and the Extended Offset Table, then fetches single frames with HTTP range
+  requests, nearest to the one in view first, and decodes them with OpenJPH (WebAssembly) in
+  workers.
+- **Rendering.** WebGL2 keeps the 16-bit stored values as integer textures; the fragment shader
+  applies the rescale, the VOI function of the header (linear, linear exact or sigmoid) and the
+  MONOCHROME1 inversion, and averages pixels when the image is minified. Marks are drawn on a 2D
+  canvas above, in the same frame.
+- **Motion.** Pointer events go to a gesture recognizer and a drawing loop outside Angular's
+  change detection. Camera, frame and window are critically damped springs; a fling keeps the
+  momentum of the finger, and past the edge the image stretches like a scroll view.
+- **App.** Angular 22 without zone.js, with signals; Biopsy (three.js) and the SR export (dcmjs)
+  load on demand.
+- **Data.** A Python package downloads the studies, re-encodes and checks every frame against the
+  source pixels, computes the focus maps and the stereo pairs, and publishes the dataset.
 
-Time runs from the first touch to the confirmation or to Done.
+## Limits
 
-**Biopsy** plans on a simulated stereotactic pair of the chosen view, at −15 and +15 degrees: aim at
-the lesion on one image, then on the other, where the aim is held on the line the lesion must lie
-on. The sideways gap gives its height above the detector, compared with the Duke central slice.
-A 3D view shows the approach: the compressed breast (thickness from the header) on the detector,
-the paddle open over the target, the needle, and the margin left between its tip, once fired, and
-the detector. The target exports as a DICOM Comprehensive SR: its height, and a point on the
-tomosynthesis frame at that height, referenced by instance and frame. The pair is computed from the
-tomosynthesis frames, in an assumed geometry described
-in the dataset card.
-
-The location assumes the usual display: lateral side up on the CC, superior side up on the MLO.
-The MLO is oblique, so the clock position is an estimate, as when a reader works it out from the
-films. The magnet pulls the crosshair to the
-brightest spot nearby. Findings shows the Duke lesion boxes
-and, for each confirmed target, its distance to the nearest box center. Coverage tints the breast not yet seen at full resolution (one image pixel per screen pixel) and
-gives, for each view, the share seen and how much of the screen the breast fills. `P` shows the
-frame rate.
+- The stereo pair is computed from the tomosynthesis frames, in an assumed geometry (1 mm between
+  frames, 0.1 mm pixels) described in the [dataset card](https://huggingface.co/datasets/Ya-SinZ/pinpoint-cases); it is not a stereotactic acquisition.
+- The headers give no pixel spacing, so distances are in image pixels and there is no true size.
+- The location assumes the usual display: lateral side up on the CC, superior side up on the MLO.
+  The MLO is oblique, so the clock position is an estimate, as when a reader works it out from the
+  films.
+- The focus map puts 9 of the 14 annotated lesions within 3 frames of the Duke slice.
+- The lab is an instrument: its results so far are the author's own trials, not a user study.
 
 ## Data
 

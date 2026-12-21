@@ -89,6 +89,12 @@ const ACCENT = 0xff5a1f;
     .warn {
       color: var(--accent);
     }
+    @media (orientation: portrait) {
+      :host {
+        border-left: 0;
+        border-top: 1px solid var(--line);
+      }
+    }
   `,
 })
 export class Approach {

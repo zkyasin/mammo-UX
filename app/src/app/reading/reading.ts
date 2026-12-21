@@ -173,7 +173,7 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
   styles: `
     :host {
       display: grid;
-      grid-template-rows: 1fr auto;
+      grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
       min-height: 0;
     }
     .stage {

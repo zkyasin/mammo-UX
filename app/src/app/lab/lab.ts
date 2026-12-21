@@ -78,7 +78,7 @@ const SPREAD = 60;
   styles: `
     :host {
       display: grid;
-      grid-template-rows: auto 1fr;
+      grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
       min-height: 0;
     }
     .progress {

@@ -1,7 +1,7 @@
 import { Camera } from './camera';
 import { ContrastVariant, Gestures } from './gestures';
 
-const setup = (variant: ContrastVariant = 'slide', proposal = false) => {
+const setup = (variant: ContrastVariant = 'slide', proposal = false, rail = false) => {
   const camera = { manipulate: vi.fn(), release: vi.fn(), toggleOnePixel: vi.fn() };
   const on = {
     hit: () => camera as unknown as Camera,
@@ -14,6 +14,11 @@ const setup = (variant: ContrastVariant = 'slide', proposal = false) => {
     cancelAim: vi.fn(),
     onProposal: vi.fn(() => proposal),
     confirm: vi.fn(),
+    grabRail: vi.fn(() => rail),
+    scrub: vi.fn(),
+    releaseScrub: vi.fn(),
+    slab: vi.fn(),
+    tap: vi.fn(),
     changed: vi.fn(),
   };
   const gestures = new Gestures(on);
@@ -126,13 +131,38 @@ describe('Gestures', () => {
     expect(camera.manipulate).not.toHaveBeenCalled();
   });
 
+  it('scrolls the frames from the rail, and sets the slab with a second finger', () => {
+    const { camera, on, gestures } = setup('slide', false, true);
+    gestures.down(1, { x: 10, y: 100 }, 0);
+    expect(on.scrub).toHaveBeenLastCalledWith({ x: 10, y: 100 }, 0);
+    gestures.move(1, { x: 10, y: 140 }, 20);
+    expect(on.scrub).toHaveBeenLastCalledWith({ x: 10, y: 140 }, 20);
+    gestures.down(2, { x: 10, y: 200 }, 30);
+    gestures.move(2, { x: 10, y: 260 }, 40);
+    expect(on.slab).toHaveBeenLastCalledWith(120);
+    expect(camera.manipulate).not.toHaveBeenCalled();
+  });
+
+  it('reports a single tap once no second tap follows', () => {
+    vi.useFakeTimers();
+    const { camera, on, gestures } = setup();
+    gestures.down(1, { x: 50, y: 60 }, 0);
+    gestures.up(1, { x: 50, y: 60 }, 60);
+    expect(on.tap).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(300);
+    expect(on.tap).toHaveBeenCalledWith({ x: 50, y: 60 });
+    expect(camera.toggleOnePixel).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
   it('toggles one pixel per device pixel on a double tap', () => {
-    const { camera, gestures } = setup();
+    const { camera, on, gestures } = setup();
     for (const time of [0, 150]) {
       gestures.down(1, { x: 50, y: 60 }, time);
       gestures.up(1, { x: 50, y: 60 }, time + 60);
     }
     expect(camera.toggleOnePixel).toHaveBeenCalledOnce();
     expect(camera.release).not.toHaveBeenCalled();
+    expect(on.tap).not.toHaveBeenCalled();
   });
 });

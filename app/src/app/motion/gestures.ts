@@ -34,18 +34,29 @@ export interface Handlers {
   /** Whether a point lies on the proposed target. */
   onProposal(point: Point): boolean;
   confirm(time: number): void;
-  /** Something changed outside a pointer event (a long press): draw again. */
+  /** Take hold of the slice rail at a point, if there is one. */
+  grabRail(point: Point): boolean;
+  /** A finger on the rail at this point. */
+  scrub(point: Point, time: number): void;
+  releaseScrub(time: number): void;
+  /** Two fingers on the rail, this far apart vertically, set the slab thickness. */
+  slab(spread: number): void;
+  /** A single tap, once it is clear no second tap follows. */
+  tap(point: Point): void;
+  /** Something changed outside a pointer event (a long press, a tap): draw again. */
   changed(): void;
 }
 
-type Mode = 'undecided' | 'pan' | 'pinch' | 'contrast' | 'aim' | 'confirm' | 'done';
+type Mode =
+  'undecided' | 'pan' | 'pinch' | 'contrast' | 'aim' | 'confirm' | 'scrub' | 'slab' | 'done';
 
 /**
  * Turns pointers into camera, contrast and aiming changes. One finger pans once it leaves the
  * slop; two fingers zoom around their midpoint and pan with it; a double tap toggles one image
  * pixel per device pixel; a finger held still aims, and a second finger turned around it changes
- * the loupe's magnification. Contrast depends on the variant, and a mouse's right button always
- * drives it. A pen aims on its own while fingers keep moving the image. Each gesture picks its
+ * the loupe's magnification; a tap jumps to the frame where the tapped tissue is sharpest; one
+ * finger on a slice rail scrolls the frames, two set the slab thickness. Contrast depends on the
+ * variant, and a mouse's right button always drives it. A pen aims on its own while fingers keep moving the image. Each gesture picks its
  * mode once, so it never switches halfway; the view under the first finger receives all of it.
  */
 export class Gestures {
@@ -63,6 +74,7 @@ export class Gestures {
   private lastTap?: { point: Point; time: number };
   private pen?: number;
   private longPress?: ReturnType<typeof setTimeout>;
+  private singleTap?: ReturnType<typeof setTimeout>;
 
   constructor(private readonly on: Handlers) {}
 
@@ -75,8 +87,18 @@ export class Gestures {
     if (!this.pointers.size) {
       this.camera = this.on.hit(point);
       this.active = this.camera ?? this.active;
-      this.mode = button === 2 ? 'contrast' : this.on.onProposal(point) ? 'confirm' : 'undecided';
+      this.mode =
+        button === 2
+          ? 'contrast'
+          : this.on.onProposal(point)
+            ? 'confirm'
+            : this.on.grabRail(point)
+              ? 'scrub'
+              : 'undecided';
       if (this.mode === 'undecided') this.longPress = setTimeout(() => this.hold(id), LONG_PRESS);
+      if (this.mode === 'scrub') this.on.scrub(point, time);
+    } else if (this.mode === 'scrub') {
+      this.mode = 'slab';
     }
     this.pointers.set(id, point);
     this.start = { time: this.start?.time ?? time, points: [...this.pointers.values()] };
@@ -104,6 +126,14 @@ export class Gestures {
         if (index === 0) return this.on.moveAim(point);
         if (index === 1) return this.on.twistAim(turn(this.pointers.get(ids[0])!, previous, point));
         return;
+      case 'scrub':
+        if (index === 0) this.on.scrub(point, time);
+        return;
+      case 'slab': {
+        const [a, b] = [...this.pointers.values()];
+        if (b) this.on.slab(Math.abs(a.y - b.y));
+        return;
+      }
       case 'confirm':
         if (distance(point, this.start!.points[0]) < CONFIRM) return;
         this.on.confirm(time);
@@ -135,6 +165,10 @@ export class Gestures {
     if (!this.pointers.delete(id)) return;
     if (this.mode === 'aim' && id === first) {
       this.on.releaseAim(time);
+      this.mode = 'done';
+    }
+    if (this.mode === 'scrub' && id === first) {
+      this.on.releaseScrub(time);
       this.mode = 'done';
     }
     if (this.pointers.size) return;
@@ -189,11 +223,16 @@ export class Gestures {
 
   private tap(point: Point, time: number): void {
     const last = this.lastTap;
+    clearTimeout(this.singleTap);
     if (last && time - last.time < TAP_TIME && distance(point, last.point) < TAP_DISTANCE) {
       this.camera?.toggleOnePixel(point);
       this.lastTap = undefined;
     } else {
       this.lastTap = { point, time };
+      this.singleTap = setTimeout(() => {
+        this.on.tap(point);
+        this.on.changed();
+      }, TAP_TIME);
     }
   }
 }

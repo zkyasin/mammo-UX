@@ -295,7 +295,7 @@ export class Reading {
   private trialStart?: number;
 
   private readonly area = signal<Area>({ width: 0, height: 0 });
-  /** The panes that show an image. */
+  /** The panes that show a full frame. */
   protected readonly ready = signal<readonly Pane[]>([]);
   protected readonly error = signal('');
   protected readonly perf = signal<{ fps: number; p95: number } | undefined>(undefined);
@@ -528,19 +528,24 @@ export class Reading {
 
   /** Keep the frames around the one in view loading, and put new pixels on screen. */
   private show(pane: Pane, index: number): void {
-    const { stack, info } = pane;
+    const { stack, info, texture } = pane;
     if (!stack || !info) return;
     stack.budget = index === this.reading ? ACTIVE_BUDGET : IDLE_BUDGET;
     if (stack.center !== pane.frame) stack.focus(pane.frame);
-    const pixels = pane.compose();
-    if (!pixels) return;
-    if (pane.texture) return this.renderer?.update(pane.texture, pixels);
+    const frame = pane.compose();
+    if (!frame) return;
     this.renderer ??= new Renderer(this.canvas().nativeElement);
     this.overlay ??= new Overlay(this.overlayCanvas().nativeElement);
-    pane.texture = this.renderer.upload({ width: info.columns, height: info.rows, pixels });
-    pane.counts = histogram(pixels, info.columns, pane.view.crop, info.bitsStored);
-    pane.coverage = new Coverage(pixels, info.columns, info.rows);
-    if (!this.ready().length) this.contrast.set(defaultVoi(info));
+    if (texture?.width === frame.width && texture.height === frame.height) {
+      return this.renderer.update(texture, frame.pixels);
+    }
+    if (texture) this.renderer.release(texture);
+    else if (!this.panes().some((p) => p.texture)) this.contrast.set(defaultVoi(info));
+    pane.texture = this.renderer.upload(frame);
+    // Statistics wait for a full frame.
+    if (frame === stack.preview) return;
+    pane.counts = histogram(frame.pixels, info.columns, pane.view.crop, info.bitsStored);
+    pane.coverage = new Coverage(frame.pixels, info.columns, info.rows);
     this.ready.update((ready) => [...ready, pane]);
   }
 
@@ -738,7 +743,7 @@ export class Reading {
       pane.info = image.info;
       pane.stack = new Stack(
         image,
-        (bytes) => this.decoder.decode(bytes),
+        (bytes, level) => this.decoder.decode(bytes, level),
         IDLE_BUDGET,
         () => !stale() && this.loop.invalidate(),
       );

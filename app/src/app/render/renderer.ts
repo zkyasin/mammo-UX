@@ -34,6 +34,7 @@ void main() {
  * The DICOM grayscale pipeline of PS3.3 C.11 on the GPU: modality rescale, then the VOI function,
  * then MONOCHROME1 inversion. Stored values stay 16-bit integers until the last step. When the
  * image is shown smaller than its pixels, each screen pixel averages up to 4 x 4 stored values.
+ * A texture smaller than the image, such as a preview, stretches over it.
  */
 const FRAGMENT = `#version 300 es
 precision highp float;
@@ -42,6 +43,7 @@ precision highp usampler2D;
 
 uniform usampler2D image;
 uniform vec4 screenToImage;  // image = screen * xy + zw, in device pixels
+uniform vec2 imageSize;      // in stored pixels
 uniform float canvasHeight;
 uniform vec2 rescale;        // slope, intercept
 uniform vec2 window;         // center, width
@@ -61,10 +63,12 @@ void main() {
   vec2 screen = vec2(gl_FragCoord.x, canvasHeight - gl_FragCoord.y);
   if (circle.z > 0.0 && distance(screen, circle.xy) > circle.z) discard;
   vec2 p = screen * screenToImage.xy + screenToImage.zw;
+  if (any(lessThan(p, vec2(0.0))) || any(greaterThanEqual(p, imageSize))) discard;
   ivec2 size = textureSize(image, 0);
-  if (p.x < 0.0 || p.y < 0.0 || p.x >= float(size.x) || p.y >= float(size.y)) discard;
+  vec2 texels = vec2(size) / imageSize;
+  p *= texels;
 
-  vec2 footprint = abs(screenToImage.xy);
+  vec2 footprint = abs(screenToImage.xy) * texels;
   int n = int(clamp(ceil(max(footprint.x, footprint.y)), 1.0, 4.0));
   float sum = 0.0;
   for (int i = 0; i < n; i++) {
@@ -91,6 +95,7 @@ export class Renderer {
       [
         'image',
         'screenToImage',
+        'imageSize',
         'canvasHeight',
         'rescale',
         'window',
@@ -178,6 +183,7 @@ export class Renderer {
         -t.tx / t.sx,
         -t.ty / t.sy,
       );
+      gl.uniform2f(this.uniforms['imageSize'], info.columns, info.rows);
       gl.uniform2f(this.uniforms['rescale'], info.rescale.slope, info.rescale.intercept);
       gl.uniform2f(this.uniforms['window'], voi.center, voi.width);
       gl.uniform1i(this.uniforms['voiFunction'], VOI_FUNCTIONS[voi.fn]);

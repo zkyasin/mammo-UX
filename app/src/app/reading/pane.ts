@@ -1,4 +1,5 @@
 import { CaseView } from '../dataset';
+import { Frame } from '../dicom/decode';
 import { ImageInfo } from '../dicom/image';
 import { Stack } from '../dicom/stack';
 import { Spring } from '../motion/spring';
@@ -88,10 +89,11 @@ export class Pane {
   }
 
   /**
-   * New pixels to show, or undefined when the screen already shows the best available: the frame in
-   * view, or the mean of the slab around it, or else the nearest decoded frame.
+   * A new image to show, or undefined when the screen already shows the best available: the frame
+   * in view, or the mean of the slab around it, or else the nearest decoded frame, or else the
+   * preview of the first frame.
    */
-  compose(): Uint16Array | undefined {
+  compose(): Frame | undefined {
     const stack = this.stack;
     if (!stack) return undefined;
     const half = (this.slab - 1) / 2;
@@ -102,15 +104,22 @@ export class Pane {
     }
     if (!frames.length) {
       const nearest = stack.nearest(this.frame);
-      if (nearest === undefined) return undefined;
+      const { preview } = stack;
+      if (nearest === undefined) return preview && this.change('preview') ? preview : undefined;
       frames = [{ i: nearest, frame: stack.get(nearest)! }];
     }
-    const key = frames.map(({ i }) => i).join();
-    if (key === this.composed) return undefined;
-    this.composed = key;
+    if (!this.change(frames.map(({ i }) => i).join())) return undefined;
+    const [{ frame }] = frames;
     this.pixels =
-      frames.length === 1 ? frames[0].frame.pixels : mean(frames.map(({ frame }) => frame.pixels));
-    return this.pixels;
+      frames.length === 1 ? frame.pixels : mean(frames.map(({ frame }) => frame.pixels));
+    return { ...frame, pixels: this.pixels };
+  }
+
+  /** Whether `key` differs from what the screen shows, which it then becomes. */
+  private change(key: string): boolean {
+    if (key === this.composed) return false;
+    this.composed = key;
+    return true;
   }
 
   private clamp(value: number): number {

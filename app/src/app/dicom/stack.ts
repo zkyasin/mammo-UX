@@ -3,14 +3,23 @@ import { RemoteImage } from './source';
 
 /** At most this many frames are fetched and decoded at once. */
 const PARALLEL = 4;
+/**
+ * The preview: the first eighth of a frame's bytes, decoded at a quarter of its resolution. In
+ * resolution-first order, the dataset's frames hold that image in their first 7 to 8 %.
+ */
+const PREVIEW = { share: 1 / 8, level: 2 };
 
 /**
- * The decoded frames of a multi-frame image around the one in view. Frames load nearest first,
- * and when the cache is full the frame farthest from the one in view makes room.
+ * The decoded frames of a multi-frame image around the one in view. A preview of the first frame
+ * in view comes first, then that frame alone, then the others nearest first. When the cache is
+ * full, the frame farthest from the one in view makes room.
  */
 export class Stack {
   /** The frame in view, around which frames load. */
   center = 0;
+  /** A smaller image of the first frame in view, until a frame is decoded. */
+  preview?: Frame;
+  private stage: 'new' | 'preview' | 'frames' = 'new';
   private readonly frames = new Map<number, Frame>();
   private readonly pending = new Set<number>();
   /** Frames that failed to load are not asked for again. */
@@ -22,7 +31,7 @@ export class Stack {
    */
   constructor(
     private readonly image: RemoteImage,
-    private readonly decode: (bytes: Uint8Array) => Promise<Frame>,
+    private readonly decode: (bytes: Uint8Array, level?: number) => Promise<Frame>,
     public budget: number,
     private readonly loaded: (index: number) => void,
   ) {}
@@ -52,7 +61,10 @@ export class Stack {
   /** Move the frame in view and load what is missing around it. */
   focus(center: number): void {
     this.center = center;
-    while (this.pending.size < PARALLEL) {
+    if (this.stage === 'new') this.fetchPreview();
+    if (this.stage === 'preview') return;
+    // One at a time until a frame is decoded, so that the frame in view does not share the network.
+    while (this.pending.size < (this.frames.size ? PARALLEL : 1)) {
       const next = this.wanted().find(
         (i) => !this.frames.has(i) && !this.pending.has(i) && !this.failed.has(i),
       );
@@ -72,10 +84,25 @@ export class Stack {
     return order;
   }
 
+  private async fetchPreview(): Promise<void> {
+    this.stage = 'preview';
+    try {
+      const bytes = await this.image.frame(this.center, PREVIEW.share);
+      this.preview = await this.decode(bytes, PREVIEW.level);
+      this.loaded(this.center);
+    } catch {
+      // The full frame follows anyway.
+    } finally {
+      this.stage = 'frames';
+      this.focus(this.center);
+    }
+  }
+
   private async fetch(index: number): Promise<void> {
     this.pending.add(index);
     try {
       this.frames.set(index, await this.decode(await this.image.frame(index)));
+      this.preview = undefined;
       this.evict();
       this.loaded(index);
     } catch {

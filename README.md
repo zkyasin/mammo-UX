@@ -76,10 +76,11 @@ distance to the nearest box center.
 
 ## How it is built
 
-- **Streaming.** Every frame is stored as lossless HTJ2K in its own fragment. The app reads the
-  DICOM header and the Extended Offset Table, then fetches single frames with HTTP range
-  requests, nearest to the one in view first, and decodes them with OpenJPH (WebAssembly) in
-  workers.
+- **Streaming.** Every frame is stored as lossless HTJ2K in its own fragment, in resolution-first
+  order. The app reads the DICOM header and the Extended Offset Table, then fetches single frames
+  with HTTP range requests and decodes them with OpenJPH (WebAssembly) in workers. The first
+  eighth of the central frame gives a quarter-resolution preview; that frame then loads alone, and
+  the others nearest to the one in view first.
 - **Rendering.** WebGL2 keeps the 16-bit stored values as integer textures; the fragment shader
   applies the rescale, the VOI function of the header (linear, linear exact or sigmoid) and the
   MONOCHROME1 inversion, and averages pixels when the image is minified. Marks are drawn on a 2D

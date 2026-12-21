@@ -33,6 +33,8 @@ Duke Breast Cancer Screening DBT collection, apart from the encoding.
   - `rotate180`: whether the frames must be rotated by 180 degrees so that a right breast meets the
     right edge of the image and a left breast the left edge, as in the Duke reference code.
   - `crop`: the smallest box holding the breast in every frame, after that rotation.
+  - `nipple`: the breast's point farthest from the chest wall, found automatically; in a well
+    positioned view, the nipple.
   - `focus`: the focus map's file, block size and size in blocks.
   - `findings`: the Duke boxes of biopsied lesions, on the central slice of each lesion, in the same
     coordinates. `distortion` marks architectural distortions.

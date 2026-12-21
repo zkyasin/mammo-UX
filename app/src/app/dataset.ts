@@ -24,6 +24,13 @@ export interface CaseView {
   readonly file: string;
   readonly rotate180: boolean;
   readonly crop: Box;
+  /** Where each block of 16 x 16 pixels is in focus. */
+  readonly focus: {
+    readonly file: string;
+    readonly block: number;
+    readonly width: number;
+    readonly height: number;
+  };
   readonly findings: readonly Finding[];
 }
 

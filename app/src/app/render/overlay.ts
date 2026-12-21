@@ -1,8 +1,28 @@
 import { Box } from '../dataset';
 import { Point } from '../motion/camera';
 
+/** A view's slice rail: a vertical track from `top` to `bottom` at `x`. */
+export interface Rail {
+  readonly x: number;
+  /** The side its label goes, toward the image: 1 for right, -1 for left. */
+  readonly inward: 1 | -1;
+  readonly top: number;
+  readonly bottom: number;
+  readonly frames: number;
+  /** The frame in view, possibly between two while it glides. */
+  readonly position: number;
+  readonly slab: number;
+  /** Frames already decoded. */
+  readonly loaded: readonly number[];
+  /** Central slices of the Duke lesions, when findings show. */
+  readonly findings: readonly number[];
+}
+
 /** What to draw over the images, in CSS pixels. Ages are in milliseconds. */
 export interface Marks {
+  readonly rails: readonly Rail[];
+  /** A short note where the reader tapped. */
+  readonly note?: { readonly point: Point; readonly text: string };
   readonly findings: readonly Box[];
   readonly loupe?: {
     readonly x: number;
@@ -22,6 +42,7 @@ export interface Marks {
 const INK = '#e7e9ec';
 const ACCENT = '#ff5a1f';
 const TRUTH = '#5ac8fa';
+const MUTED = '#8a9099';
 const SHADOW = 'rgba(0, 0, 0, 0.7)';
 
 /**
@@ -80,8 +101,26 @@ export class Overlay {
       label(c, `×${magnification.toFixed(1)}`, x - 12, y + r + 18);
     }
 
+    for (const r of marks.rails) rail(c, r);
+    if (marks.note) label(c, marks.note.text, marks.note.point.x + 14, marks.note.point.y - 14);
     if (marks.crosshair) crosshair(c, marks.crosshair);
   }
+}
+
+/** The track, a tick per decoded frame, the lesions' slices, and a cursor on the frame in view. */
+function rail(c: CanvasRenderingContext2D, r: Rail): void {
+  const y = (frame: number) => r.top + ((r.bottom - r.top) * frame) / Math.max(1, r.frames - 1);
+  stroke(c, () => (c.moveTo(r.x, r.top), c.lineTo(r.x, r.bottom)), MUTED);
+  c.fillStyle = INK;
+  for (const frame of r.loaded) c.fillRect(r.x - 1, y(frame) - 0.5, 2, 1);
+  for (const frame of r.findings) {
+    stroke(c, () => (c.moveTo(r.x - 7, y(frame)), c.lineTo(r.x - 2, y(frame))), TRUTH, 2);
+  }
+  const at = y(r.position);
+  const half = ((r.bottom - r.top) * (r.slab - 1)) / 2 / Math.max(1, r.frames - 1);
+  stroke(c, () => (c.moveTo(r.x, at - half - 5), c.lineTo(r.x, at + half + 5)), ACCENT, 4);
+  const text = `${Math.round(r.position) + 1}/${r.frames}${r.slab > 1 ? ` · slab ${r.slab}` : ''}`;
+  label(c, text, r.inward > 0 ? r.x + 10 : r.x - 10 - c.measureText(text).width, at + 4);
 }
 
 /** A ring that tightens to `radius` within a quarter second of being placed. */

@@ -12,30 +12,23 @@ import {
   viewChild,
 } from '@angular/core';
 
-import { Box, CaseView, Dataset, Study } from '../dataset';
+import { Box, Dataset, Study } from '../dataset';
 import { Decoder } from '../dicom/decoder';
-import { defaultVoi, ImageInfo, Voi } from '../dicom/image';
+import { defaultVoi, Voi } from '../dicom/image';
 import { openImage } from '../dicom/source';
+import { Stack } from '../dicom/stack';
 import { Aim, AimVariant, ImagePoint } from '../motion/aim';
 import { Camera, Point } from '../motion/camera';
 import { Contrast } from '../motion/contrast';
 import { ContrastVariant, Gestures } from '../motion/gestures';
 import { Loop } from '../render/loop';
-import { Marks, Overlay } from '../render/overlay';
+import { Marks, Overlay, Rail } from '../render/overlay';
 import { Perf } from '../render/perf';
-import { ImageTexture, Layer, Renderer } from '../render/renderer';
+import { Layer, Renderer } from '../render/renderer';
 import { Area, hang, Transform } from './layout';
+import { Pane } from './pane';
 import { brightest, histogram, windowOf } from './stats';
 import { Toolbar } from './toolbar';
-
-interface Loaded {
-  readonly view: CaseView;
-  readonly info: ImageInfo;
-  readonly texture: ImageTexture;
-  /** The decoded frame, kept for statistics. */
-  readonly pixels: Uint16Array;
-  readonly counts: Uint32Array;
-}
 
 /** A fitted window looks at the tissue within this distance of the fingers, in CSS pixels. */
 const FIT_RADIUS = 40;
@@ -44,11 +37,16 @@ const LOUPE_RADIUS = 80;
 const LOUPE_OFFSET = 120;
 /** A slide that starts this close to a proposed target confirms it, in CSS pixels. */
 const PROPOSAL_REACH = 32;
+/** Decoded frames kept for the view being read, and for each of the others. */
+const ACTIVE_BUDGET = 16;
+const IDLE_BUDGET = 3;
+/** How long a note stays after a tap, in milliseconds. */
+const NOTE_TIME = 1500;
 
 const origin: Point = { x: 0, y: 0 };
 
 /** Keys and what they do to the view touched last. */
-const KEYS: Record<string, (camera: Camera) => void> = {
+const KEYS: Record<string, (camera: Camera, pane: Pane) => void> = {
   f: (c) => c.zoomTo(c.placement.fit.sx),
   a: (c) => c.zoomTo(c.placement.onePixel),
   '+': (c) => c.zoomTo(c.transform.sx * 1.5),
@@ -58,21 +56,23 @@ const KEYS: Record<string, (camera: Camera) => void> = {
   ArrowRight: (c) => c.jump(1, origin, { x: -64, y: 0 }),
   ArrowUp: (c) => c.jump(1, origin, { x: 0, y: 64 }),
   ArrowDown: (c) => c.jump(1, origin, { x: 0, y: -64 }),
+  PageUp: (_, p) => p.jump(p.frame - 1),
+  PageDown: (_, p) => p.jump(p.frame + 1),
 };
 
 const HINTS: Record<ContrastVariant | AimVariant, string> = {
   slide: 'Slide two fingers to change contrast',
   thumb: 'Hold the button and drag one finger to change contrast',
   tap: 'Tap the tissue with two fingers to fit the contrast to it',
-  loupe: 'Hold a finger still to aim through the loupe, turn a second finger to magnify it',
+  loupe: 'Hold a finger still to aim through the loupe',
   direct: 'Hold a finger still to aim under it',
 };
 
 /**
  * Shows the four views of a study, hung back to back at the same physical size, and lets each
- * one be panned, zoomed, contrasted and aimed at by touch, pen, mouse, trackpad or keyboard.
- * Pointer events go straight to the gesture engine and the drawing loop, outside Angular's change
- * detection; images, loupe and marks are drawn in the same frame.
+ * one be panned, zoomed, scrolled through, contrasted and aimed at by touch, pen, mouse, trackpad
+ * or keyboard. Pointer events go straight to the gesture engine and the drawing loop, outside
+ * Angular's change detection; images, loupe and marks are drawn in the same frame.
  */
 @Component({
   selector: 'app-reading',
@@ -96,7 +96,7 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
       }
       @if (error(); as message) {
         <p class="status">{{ message }}</p>
-      } @else if (loaded().length < study().views.length) {
+      } @else if (ready().length < study().views.length) {
         <p class="status">Loading {{ study().id }}</p>
       } @else {
         <p class="status">{{ hint() }}</p>
@@ -186,7 +186,7 @@ export class Reading {
     snap: (point, radius) => this.snap(point, radius),
   });
   protected readonly gestures = new Gestures({
-    hit: (point) => this.cameras().find(({ placement }) => contains(placement.cell, point)),
+    hit: (point) => this.hit(point),
     adjustContrast: (delta) => this.adjustWindow(delta),
     fitContrast: (point) => this.fitWindow(point),
     aim: (point, pen) => this.aim.start(point, pen),
@@ -196,11 +196,21 @@ export class Reading {
     cancelAim: () => this.aim.cancel(),
     onProposal: (point) => this.onProposal(point),
     confirm: (time) => this.aim.confirm(time),
+    grabRail: (point) => (this.scrubbing = this.railAt(point)) >= 0,
+    scrub: (point, time) => this.scrub(point, time),
+    releaseScrub: (time) => this.panes()[this.scrubbing]?.release(time),
+    slab: (spread) => this.setSlab(spread),
+    tap: (point) => this.focusAt(point),
     changed: () => this.loop.invalidate(),
   });
+  /** The pane being read, which keeps more frames decoded, and the one whose rail is held. */
+  private reading = 0;
+  private scrubbing = -1;
+  private note?: { point: Point; text: string; time: number };
 
   private readonly area = signal<Area>({ width: 0, height: 0 });
-  protected readonly loaded = signal<readonly Loaded[]>([]);
+  /** The panes that show an image. */
+  protected readonly ready = signal<readonly Pane[]>([]);
   protected readonly error = signal('');
   protected readonly perf = signal<{ fps: number; p95: number } | undefined>(undefined);
   protected readonly contrastVariant = signal<ContrastVariant>('slide');
@@ -210,18 +220,10 @@ export class Reading {
   /** The window drawn last, for the controls. */
   protected readonly voi = signal<Voi>({ center: 0, width: 1, fn: 'LINEAR' });
 
-  /** The histogram of every loaded view, and the range of stored values. */
-  protected readonly counts = computed(() => {
-    const total = new Uint32Array(256);
-    for (const { counts } of this.loaded()) counts.forEach((count, i) => (total[i] += count));
-    return total;
-  });
-  protected readonly max = computed(() => 1 << (this.loaded()[0]?.info.bitsStored ?? 16));
-  protected readonly hint = computed(
-    () => `${HINTS[this.contrastVariant()]} · ${HINTS[this.aimVariant()]}`,
-  );
+  /** One pane per view of the study. */
+  private readonly panes = computed(() => this.study().views.map((view) => new Pane(view)));
 
-  /** One camera per view of the study, reset when the layout changes. */
+  /** One camera per view, reset when the layout changes. */
   private readonly cameras = computed(() => {
     const views = this.study().views;
     const area = this.area();
@@ -238,15 +240,27 @@ export class Reading {
     );
   });
 
+  /** The histogram of every view, and the range of stored values. */
+  protected readonly counts = computed(() => {
+    const total = new Uint32Array(256);
+    for (const { counts } of this.ready()) counts?.forEach((count, i) => (total[i] += count));
+    return total;
+  });
+  protected readonly max = computed(() => 1 << (this.ready()[0]?.info?.bitsStored ?? 16));
+  protected readonly hint = computed(
+    () =>
+      `Drag the rail or tap the tissue to move through the frames · ${HINTS[this.contrastVariant()]} · ${HINTS[this.aimVariant()]}`,
+  );
+
   /** Each view's name in the top corner of its cell, away from the chest wall. */
   protected readonly labels = computed(() =>
-    this.loaded().flatMap(({ view }) => {
-      const camera = this.cameras()[this.study().views.indexOf(view)];
+    this.ready().flatMap((pane) => {
+      const camera = this.cameras()[this.panes().indexOf(pane)];
       if (!camera) return [];
       const { cell } = camera.placement;
-      const right = view.laterality === 'L';
+      const right = pane.view.laterality === 'L';
       return {
-        text: view.view.toUpperCase(),
+        text: pane.view.view.toUpperCase(),
         right,
         x: right ? cell.x + cell.width : cell.x,
         y: cell.y,
@@ -286,60 +300,70 @@ export class Reading {
     });
 
     effect((onCleanup) => {
-      const study = this.study();
+      const panes = this.panes();
       let stale = false;
       onCleanup(() => {
         stale = true;
-        untracked(this.loaded).forEach(({ texture }) => this.renderer?.release(texture));
-        this.loaded.set([]);
+        panes.forEach((pane) => pane.texture && this.renderer?.release(pane.texture));
+        this.ready.set([]);
       });
       untracked(() => {
         this.error.set('');
         this.aim.cancel();
         this.aim.targets = [];
-        study.views.forEach((view) => this.load(view, () => stale));
+        this.reading = 0;
+        panes.forEach((pane) => this.load(pane, () => stale));
       });
     });
 
     effect(() => {
-      this.loaded();
       this.cameras();
       this.loop.invalidate();
     });
   }
 
-  /** Step everything that moves, then draw the views, the loupe and the marks. */
+  /** Step everything that moves, bring in new frames, then draw views, loupe and marks. */
   private frame(dt: number): boolean {
     const now = performance.now();
+    const panes = this.panes();
     const cameras = this.cameras();
     cameras.forEach((camera) => camera.step(dt));
+    panes.forEach((pane, i) => {
+      pane.slice.step(dt, 0.001);
+      this.show(pane, i);
+    });
     this.contrast.step(dt);
     const voi = this.contrast.value;
     this.voi.set(voi);
 
-    const layers = this.loaded().flatMap(({ view, info, texture }): Layer[] => {
-      const camera = cameras[this.study().views.indexOf(view)];
-      if (!camera) return [];
-      const t = camera.transform;
+    const layers = panes.flatMap((pane, i): Layer[] => {
+      const camera = cameras[i];
+      if (!camera || !pane.texture || !pane.info) return [];
       return [
-        { texture, info, cell: camera.placement.cell, transform: rotate(t, view, info), voi },
+        {
+          texture: pane.texture,
+          info: pane.info,
+          cell: camera.placement.cell,
+          transform: rotate(camera.transform, pane),
+          voi,
+        },
       ];
     });
 
     const aimed = this.aim.point();
     const aiming = this.aim.aiming;
-    const loaded = aimed && this.loadedAt(aimed.view);
+    const pane = aimed && panes[aimed.view];
     let loupe: Marks['loupe'];
-    if (this.aim.loupe && aiming && aimed && loaded) {
+    if (this.aim.loupe && aiming && aimed && pane?.texture && pane.info) {
       const center = loupeCenter(aiming.screen, this.area());
       const s = cameras[aimed.view].transform.sx * this.aim.magnification;
       const t = { sx: s, sy: s, tx: center.x - aimed.x * s, ty: center.y - aimed.y * s };
       const r = LOUPE_RADIUS;
       layers.push({
-        texture: loaded.texture,
-        info: loaded.info,
+        texture: pane.texture,
+        info: pane.info,
         cell: { x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r },
-        transform: rotate(t, loaded.view, loaded.info),
+        transform: rotate(t, pane),
         voi,
         circle: { ...center, r },
       });
@@ -354,19 +378,45 @@ export class Reading {
     }
     this.overlay?.draw(this.marks(now, loupe, aimed), width, height, devicePixelRatio);
 
-    const settling = [this.aim.proposal, ...this.aim.targets].some((p) => p && now - p.time < 400);
-    return settling || this.contrast.moving || cameras.some((camera) => camera.moving);
+    const placed = [this.aim.proposal, ...this.aim.targets].some((p) => p && now - p.time < 400);
+    const noting = this.note !== undefined && now - this.note.time < NOTE_TIME;
+    return (
+      placed ||
+      noting ||
+      this.contrast.moving ||
+      cameras.some((camera) => camera.moving) ||
+      panes.some((p) => p.slice.moving)
+    );
+  }
+
+  /** Keep the frames around the one in view loading, and put new pixels on screen. */
+  private show(pane: Pane, index: number): void {
+    const { stack, info } = pane;
+    if (!stack || !info) return;
+    stack.budget = index === this.reading ? ACTIVE_BUDGET : IDLE_BUDGET;
+    if (stack.center !== pane.frame) stack.focus(pane.frame);
+    const pixels = pane.compose();
+    if (!pixels) return;
+    if (pane.texture) return this.renderer?.update(pane.texture, pixels);
+    this.renderer ??= new Renderer(this.canvas().nativeElement);
+    this.overlay ??= new Overlay(this.overlayCanvas().nativeElement);
+    pane.texture = this.renderer.upload({ width: info.columns, height: info.rows, pixels });
+    pane.counts = histogram(pixels, info.columns, pane.view.crop, info.bitsStored);
+    if (!this.ready().length) this.contrast.set(defaultVoi(info));
+    this.ready.update((ready) => [...ready, pane]);
   }
 
   private marks(now: number, loupe: Marks['loupe'], aimed?: ImagePoint): Marks {
+    const panes = this.panes();
     const findings = this.findings()
-      ? this.loaded().flatMap(({ view }) =>
-          view.findings.map((box) => this.toScreenBox(this.study().views.indexOf(view), box)),
-        )
+      ? panes.flatMap((pane, i) => pane.view.findings.map((box) => this.toScreenBox(i, box)))
       : [];
     const proposal = this.aim.proposal;
+    const note = this.note && now - this.note.time < NOTE_TIME ? this.note : undefined;
     return {
       findings: findings.filter((box) => box !== undefined),
+      rails: panes.flatMap((pane, i) => this.rail(pane, i) ?? []),
+      note,
       loupe,
       crosshair: loupe ?? (aimed && this.toScreen(aimed)),
       proposal: proposal && { point: this.toScreen(proposal)!, age: now - proposal.time },
@@ -375,6 +425,66 @@ export class Reading {
         age: now - target.time,
         error: this.findings() ? this.nearestFinding(target) : undefined,
       })),
+    };
+  }
+
+  /** A view's slice rail, along the edge of its cell away from the chest wall. */
+  private rail(pane: Pane, index: number): Rail | undefined {
+    const cell = this.cameras()[index]?.placement.cell;
+    if (!cell || !pane.stack || !pane.texture) return undefined;
+    const outerLeft = pane.view.laterality === 'R';
+    return {
+      x: outerLeft ? cell.x + 16 : cell.x + cell.width - 16,
+      inward: outerLeft ? 1 : -1,
+      top: cell.y + 44,
+      bottom: cell.y + cell.height - 44,
+      frames: pane.stack.length,
+      position: pane.slice.value,
+      slab: pane.slab,
+      loaded: pane.stack.decoded,
+      findings: this.findings() ? pane.view.findings.map((f) => f.slice) : [],
+    };
+  }
+
+  private railAt(point: Point): number {
+    return this.panes().findIndex((pane, i) => {
+      const rail = this.rail(pane, i);
+      return (
+        rail !== undefined &&
+        Math.abs(point.x - rail.x) < 18 &&
+        point.y > rail.top - 12 &&
+        point.y < rail.bottom + 12
+      );
+    });
+  }
+
+  private scrub(point: Point, time: number): void {
+    const pane = this.panes()[this.scrubbing];
+    const rail = pane && this.rail(pane, this.scrubbing);
+    if (!rail) return;
+    this.reading = this.scrubbing;
+    pane.scrub(((point.y - rail.top) / (rail.bottom - rail.top)) * (rail.frames - 1), time);
+  }
+
+  /** Two fingers on a rail: the further apart, the thicker the slab, up to 15 frames. */
+  private setSlab(spread: number): void {
+    const pane = this.panes()[this.scrubbing];
+    if (pane) pane.slab = Math.min(15, 1 + 2 * Math.round(spread / 40));
+  }
+
+  /** Jump to the frame where the tapped tissue is sharpest. */
+  private focusAt(screen: Point): void {
+    const point = this.locate(screen);
+    const pane = point && this.panes()[point.view];
+    const focus = pane && pane.focusAt(point.x, point.y);
+    if (!pane || !focus) return;
+    this.reading = point.view;
+    pane.jump(focus.slice);
+    const sure = Math.round(focus.confidence * 100);
+    this.note = {
+      point: screen,
+      text: `Frame ${focus.slice + 1} · ${sure} % sure`,
+      time: performance.now(),
     };
   }
 
@@ -395,8 +505,8 @@ export class Reading {
   }
 
   protected resetWindow(): void {
-    const first = this.loaded()[0];
-    if (first) this.contrast.animateTo(defaultVoi(first.info));
+    const info = this.ready()[0]?.info;
+    if (info) this.contrast.animateTo(defaultVoi(info));
     this.loop.invalidate();
   }
 
@@ -408,11 +518,11 @@ export class Reading {
   /** Fit the window to the tissue around a point of a view. */
   private fitWindow(screen: Point): void {
     const point = this.locate(screen);
-    const loaded = point && this.loadedAt(point.view);
-    if (!point || !loaded) return;
-    const { info, pixels } = loaded;
+    const pane = point && this.panes()[point.view];
+    if (!point || !pane?.pixels || !pane.info) return;
+    const { info, pixels } = pane;
     const r = FIT_RADIUS / this.cameras()[point.view].transform.sx;
-    const { x, y } = toStored(point, loaded);
+    const { x, y } = toStored(point, pane);
     const [x0, y0] = [Math.max(0, Math.round(x - r)), Math.max(0, Math.round(y - r))];
     const [x1, y1] = [
       Math.min(info.columns, Math.round(x + r)),
@@ -425,6 +535,12 @@ export class Reading {
       height: y1 - y0,
     });
     if (window) this.contrast.animateTo(window);
+  }
+
+  private hit(point: Point): Camera | undefined {
+    const camera = this.cameras().find(({ placement }) => contains(placement.cell, point));
+    if (camera) this.reading = this.cameras().indexOf(camera);
+    return camera;
   }
 
   /** The image point under a screen point. */
@@ -449,28 +565,18 @@ export class Reading {
 
   /** The brightest spot within `radius` screen pixels of a point, for the magnet. */
   private snap(point: ImagePoint, radius: number): ImagePoint {
-    const loaded = this.loadedAt(point.view);
-    if (!loaded) return point;
-    const { info, pixels } = loaded;
-    const stored = toStored(point, loaded);
+    const pane = this.panes()[point.view];
+    if (!pane?.pixels || !pane.info) return point;
+    const stored = toStored(point, pane);
     const r = radius / this.cameras()[point.view].transform.sx;
-    const spot = brightest(pixels, info.columns, info.rows, stored.x, stored.y, r);
-    return { view: point.view, ...toStored({ view: point.view, ...spot }, loaded) };
+    const { columns, rows } = pane.info;
+    const spot = brightest(pane.pixels, columns, rows, stored.x, stored.y, r);
+    return { view: point.view, ...toStored({ view: point.view, ...spot }, pane) };
   }
 
   private onProposal(screen: Point): boolean {
     const proposal = this.aim.proposal && this.toScreen(this.aim.proposal);
     return !!proposal && Math.hypot(proposal.x - screen.x, proposal.y - screen.y) < PROPOSAL_REACH;
-  }
-
-  private loadedAt(view: number): Loaded | undefined {
-    return this.loaded().find((loaded) => loaded.view === this.study().views[view]);
-  }
-
-  /** The view touched last, or the first one. */
-  private active(): Camera | undefined {
-    const cameras = this.cameras();
-    return cameras.find((camera) => camera === this.gestures.active) ?? cameras[0];
   }
 
   private listen(canvas: HTMLCanvasElement, destroyRef: DestroyRef): void {
@@ -497,15 +603,17 @@ export class Reading {
     on('contextmenu', (e) => e.preventDefault());
     on('wheel', (e) => {
       e.preventDefault();
-      const camera = this.cameras().find(({ placement }) => contains(placement.cell, point(e)));
+      const camera = this.hit(point(e));
       if (!camera) return;
       this.gestures.active = camera;
       const scale = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
       // Trackpad pinches arrive as wheel events with ctrlKey set.
       if (e.ctrlKey || e.metaKey) {
         camera.jump(Math.exp((-e.deltaY * scale) / 100), point(e), origin);
-      } else {
+      } else if (e.shiftKey) {
         camera.jump(1, point(e), { x: -e.deltaX * scale, y: -e.deltaY * scale });
+      } else {
+        this.panes()[this.reading].scroll((e.deltaY * scale) / 40);
       }
     });
     on('keydown', (e) => {
@@ -514,10 +622,11 @@ export class Reading {
       if (e.key === 'Enter') return this.aim.confirm(e.timeStamp);
       if (e.key === 'Escape') return this.aim.cancel();
       const command = KEYS[e.key];
-      const camera = this.active();
+      const cameras = this.cameras();
+      const camera = cameras.find((c) => c === this.gestures.active) ?? cameras[0];
       if (!command || !camera) return;
       e.preventDefault();
-      command(camera);
+      command(camera, this.panes()[cameras.indexOf(camera)]);
     });
   }
 
@@ -532,23 +641,30 @@ export class Reading {
     setTimeout(update, 500);
   }
 
-  /** Show the central frame of a view. */
-  private async load(view: CaseView, stale: () => boolean): Promise<void> {
+  /** Open a view's frames at the central one, and its focus map. */
+  private async load(pane: Pane, stale: () => boolean): Promise<void> {
+    const { view } = pane;
     try {
-      const image = await openImage(this.dataset.url + view.file);
-      const bytes = await image.frame(Math.floor(image.info.frames / 2));
-      const frame = await this.decoder.decode(bytes);
-      if (stale()) return;
-      this.renderer ??= new Renderer(this.canvas().nativeElement);
-      this.overlay ??= new Overlay(this.overlayCanvas().nativeElement);
-      const texture = this.renderer.upload(frame);
-      const { info } = image;
-      const counts = histogram(frame.pixels, info.columns, view.crop, info.bitsStored);
-      if (!this.loaded().length) this.contrast.set(defaultVoi(info));
-      this.loaded.update((loaded) => [
-        ...loaded,
-        { view, info, texture, pixels: frame.pixels, counts },
+      const [image, focus] = await Promise.all([
+        openImage(this.dataset.url + view.file),
+        fetch(this.dataset.url + view.focus.file).then((r) => r.arrayBuffer()),
       ]);
+      if (stale()) return;
+      const cells = view.focus.width * view.focus.height;
+      pane.focus = {
+        ...view.focus,
+        slices: new Uint8Array(focus, 0, cells),
+        confidence: new Uint8Array(focus, cells, cells),
+      };
+      pane.info = image.info;
+      pane.stack = new Stack(
+        image,
+        (bytes) => this.decoder.decode(bytes),
+        IDLE_BUDGET,
+        () => !stale() && this.loop.invalidate(),
+      );
+      pane.slice.set(Math.floor(image.info.frames / 2));
+      this.loop.invalidate();
     } catch (error) {
       if (!stale()) this.error.set(`Could not show ${view.view.toUpperCase()}: ${error}`);
     }
@@ -556,14 +672,14 @@ export class Reading {
 }
 
 /** The transform of the stored frame, rotated by 180 degrees when the manifest asks for it. */
-function rotate(t: Transform, view: CaseView, info: ImageInfo): Transform {
-  if (!view.rotate180) return t;
+function rotate(t: Transform, { view, info }: Pane): Transform {
+  if (!view.rotate180 || !info) return t;
   return { sx: -t.sx, sy: -t.sy, tx: t.tx + t.sx * info.columns, ty: t.ty + t.sy * info.rows };
 }
 
 /** A point of the manifest's image in the stored frame, or back: the rotation is its own inverse. */
-function toStored(point: ImagePoint, { view, info }: Loaded): Point {
-  return view.rotate180
+function toStored(point: ImagePoint, { view, info }: Pane): Point {
+  return view.rotate180 && info
     ? { x: info.columns - point.x, y: info.rows - point.y }
     : { x: point.x, y: point.y };
 }

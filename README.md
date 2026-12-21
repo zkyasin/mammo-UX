@@ -13,16 +13,21 @@ It is a research prototype: not a medical device, not for clinical use.
 The four views of a study hang back to back at the chest wall, at the same physical size, as the
 IHE Mammography Image profile asks. Each one can be moved on its own.
 
-| To                               | Touch                                                                                                                                        | Mouse, trackpad, keyboard                                       |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Pan                              | Drag one finger; a fling keeps its momentum                                                                                                  | Wheel or two-finger scroll, arrow keys                          |
-| Zoom                             | Pinch; releases near the fitted view or 1:1 land on it                                                                                       | Pinch or Ctrl + wheel, `+` and `-`                              |
-| One image pixel per screen pixel | Double tap, again to come back                                                                                                               | Double click, `A`; `F` fits                                     |
-| Contrast, three variants         | Slide two fingers, or drag one while the thumb holds a button, or tap the tissue with two fingers to fit the window to it                    | Right-drag, or the histogram; `R` resets                        |
-| Aim                              | Hold a finger still: a loupe opens above it, a second finger turned around it magnifies; lift to propose the point, slide from it to confirm | Hold the button, the same way; `Enter` confirms, `Escape` drops |
-| Aim with a pen                   | The pen aims at once, while fingers keep moving the image                                                                                    |                                                                 |
+| To                                             | Touch                                                                                                                                        | Mouse, trackpad, keyboard                                       |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Pan                                            | Drag one finger; a fling keeps its momentum                                                                                                  | Shift + wheel, arrow keys                                       |
+| Zoom                                           | Pinch; releases near the fitted view or 1:1 land on it                                                                                       | Pinch or Ctrl + wheel, `+` and `-`                              |
+| One image pixel per screen pixel               | Double tap, again to come back                                                                                                               | Double click, `A`; `F` fits                                     |
+| Move through the frames                        | Drag the rail along the outer edge of the view; a flick keeps going                                                                          | Wheel, `Page Up` and `Page Down`                                |
+| Jump to the frame where the tissue is sharpest | Tap it                                                                                                                                       | Click it                                                        |
+| Slab                                           | Two fingers on the rail: the further apart, the more frames averaged                                                                         |                                                                 |
+| Contrast, three variants                       | Slide two fingers, or drag one while the thumb holds a button, or tap the tissue with two fingers to fit the window to it                    | Right-drag, or the histogram; `R` resets                        |
+| Aim                                            | Hold a finger still: a loupe opens above it, a second finger turned around it magnifies; lift to propose the point, slide from it to confirm | Hold the button, the same way; `Enter` confirms, `Escape` drops |
+| Aim with a pen                                 | The pen aims at once, while fingers keep moving the image                                                                                    |                                                                 |
 
-The magnet pulls the crosshair to the brightest spot nearby. Findings shows the Duke lesion boxes
+Frames load nearest first around the one in view. The jump to the sharpest frame uses a focus map
+computed offline for each view, and shows its confidence. The magnet pulls the crosshair to the
+brightest spot nearby. Findings shows the Duke lesion boxes
 and, for each confirmed target, its distance to the nearest box center. `P` shows the frame rate.
 
 ## Data

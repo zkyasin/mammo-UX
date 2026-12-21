@@ -1,7 +1,8 @@
 import { Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 
 import { Dataset, Study } from '../dataset';
-import { Outcome, Reading } from '../reading/reading';
+import { Reading } from '../reading/reading';
+import { Outcome } from '../reading/trial';
 import { Result, Step, summary, Task, toCsv } from './protocol';
 import { AIMING, TASKS } from './tasks';
 

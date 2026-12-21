@@ -15,7 +15,7 @@ import {
   viewChild,
 } from '@angular/core';
 
-import { Box, Dataset, Study } from '../dataset';
+import { Dataset, Study } from '../dataset';
 import { Decoder } from '../dicom/decoder';
 import { defaultVoi, Voi } from '../dicom/image';
 import { openImage } from '../dicom/source';
@@ -27,47 +27,19 @@ import { ContrastVariant, Gestures } from '../motion/gestures';
 import { at, listenTo } from '../motion/pointers';
 import { Loop } from '../render/loop';
 import { loupe } from '../render/loupe';
-import { Marks, Overlay, Rail } from '../render/overlay';
+import { Marks, Overlay } from '../render/overlay';
 import { Perf } from '../render/perf';
 import { Layer, Renderer } from '../render/renderer';
-import { locate } from './clock';
 import { Area, hang, Layout } from './layout';
-import { rotate, toStored } from './orientation';
+import { rotate } from './orientation';
 import { Pane } from './pane';
-import { BLOCK, Coverage } from './coverage';
-import { brightest, grayGap, histogram, windowOf } from './stats';
+import { Coverage } from './coverage';
+import { grayGap, histogram } from './stats';
 import { Hold } from './hold';
+import { Scene } from './scene';
+import { arcs, latest, report } from './triangulation';
+import { divider, Outcome, referenceWindow, Trial, upperHalf } from './trial';
 import { Arrangement, Toolbar } from './toolbar';
-
-/** A lab trial on one view, in image pixels of that view. */
-export type Trial =
-  /** Aim at a point and confirm the target. */
-  | { readonly task: 'aim'; readonly view: number; readonly x: number; readonly y: number }
-  /**
-   * Match a reference window, drawn on the upper half of the view: the header's window, moved by
-   * `shift` widths and scaled by `scale`.
-   */
-  | {
-      readonly task: 'contrast';
-      readonly view: number;
-      readonly shift: number;
-      readonly scale: number;
-    }
-  /** Bring the lesion ringed at a point into its sharpest frame. */
-  | { readonly task: 'depth'; readonly view: number; readonly x: number; readonly y: number };
-
-/** How a trial ended: when its first input and its end came, and the state of the view then. */
-export interface Outcome {
-  readonly start: number;
-  readonly end: number;
-  /** The confirmed target, which ends an aiming trial. */
-  readonly target?: ImagePoint;
-  readonly window: Voi;
-  /** In a contrast trial, the reference and the mean gap in gray level to it, from 0 to 1. */
-  readonly reference?: Voi;
-  readonly gap?: number;
-  readonly frame: number;
-}
 
 /** A fitted window looks at the tissue within this distance of the fingers, in CSS pixels. */
 const FIT_RADIUS = 40;
@@ -292,8 +264,8 @@ export class Reading {
   private readonly meter = new Perf();
   private readonly contrast = new Contrast();
   private readonly aim = new Aim({
-    locate: (screen) => this.locate(screen),
-    snap: (point, radius) => this.snap(point, radius),
+    locate: (screen) => this.scene.locate(screen),
+    snap: (point, radius) => this.scene.brightest(point, radius),
   });
   protected readonly gestures = new Gestures({
     hit: (point) => this.hit(point),
@@ -306,7 +278,7 @@ export class Reading {
     cancelAim: () => this.aim.cancel(),
     onProposal: (point) => this.onProposal(point),
     confirm: (time) => this.confirm(time),
-    grabRail: (point) => (this.scrubbing = this.railAt(point)) >= 0,
+    grabRail: (point) => (this.scrubbing = this.scene.railAt(point)) >= 0,
     scrub: (point, time) => this.scrub(point, time),
     releaseScrub: (time) => this.panes()[this.scrubbing]?.release(time),
     slab: (spread) => this.setSlab(spread),
@@ -339,6 +311,10 @@ export class Reading {
 
   /** One pane per view of the study. */
   private readonly panes = computed(() => this.study().views.map((view) => new Pane(view)));
+  private readonly scene = new Scene(
+    () => this.panes(),
+    () => this.cameras(),
+  );
 
   /** The views shown: "one" is the view being read. */
   private readonly layout = computed<Layout>(() => {
@@ -495,10 +471,10 @@ export class Reading {
     this.voi.set(voi);
     const reference = this.reference();
     panes.forEach((pane, i) => {
-      const visible = cameras[i] && this.visible(pane, cameras[i]);
+      const visible = this.scene.visible(i);
       if (visible && cameras[i].magnified) pane.coverage?.mark(visible);
     });
-    if (this.showCoverage()) this.coverageText.set(this.describeCoverage());
+    if (this.showCoverage()) this.coverageText.set(this.scene.coverage(this.area()));
 
     const layers = panes.flatMap((pane, i): Layer[] => {
       const camera = cameras[i];
@@ -511,8 +487,7 @@ export class Reading {
         voi,
       };
       if (!reference || i !== this.trial()?.view) return [layer];
-      const upper = { ...layer.cell, height: layer.cell.height / 2 };
-      return [layer, { ...layer, cell: upper, voi: reference }];
+      return [layer, { ...layer, cell: upperHalf(layer.cell), voi: reference }];
     });
 
     const aimed = this.aim.point();
@@ -570,59 +545,29 @@ export class Reading {
   }
 
   private marks(now: number, loupe: Marks['loupe'], aimed?: ImagePoint): Marks {
-    const panes = this.panes();
-    const findings = this.findings()
-      ? panes.flatMap((pane, i) => pane.view.findings.map((box) => this.toScreenBox(i, box)))
-      : [];
+    const { scene } = this;
+    const findings = this.findings();
+    const trial = this.trial();
+    const split = trial?.task === 'contrast' && this.cameras()[trial.view]?.placement.cell;
     const proposal = this.aim.proposal;
     const note = this.note && now - this.note.time < NOTE_TIME ? this.note : undefined;
     return {
-      findings: findings.filter((box) => box !== undefined),
-      unseen: this.showCoverage() ? this.unseen() : [],
-      goal: this.goal(),
-      ...this.triangulation(),
-      lines: this.divider(),
-      rails: panes.flatMap((pane, i) => this.rail(pane, i) ?? []),
+      findings: findings ? scene.findings() : [],
+      unseen: this.showCoverage() ? scene.unseen() : [],
+      goal: trial && trial.task !== 'contrast' ? scene.toScreen(trial) : undefined,
+      ...arcs(scene, this.study().views, latest(this.aim.targets)),
+      lines: split ? divider(split) : [],
+      rails: this.panes().flatMap((_, i) => scene.rail(i, findings) ?? []),
       note,
       loupe,
-      crosshair: loupe ?? (aimed && this.toScreen(aimed)),
-      proposal: proposal && { point: this.toScreen(proposal)!, age: now - proposal.time },
+      crosshair: loupe ?? (aimed && scene.toScreen(aimed)),
+      proposal: proposal && { point: scene.toScreen(proposal)!, age: now - proposal.time },
       targets: this.aim.targets.map((target) => ({
-        point: this.toScreen(target)!,
+        point: scene.toScreen(target)!,
         age: now - target.time,
-        error: this.findings() ? this.nearestFinding(target) : undefined,
+        error: findings ? scene.nearestFinding(target) : undefined,
       })),
     };
-  }
-
-  /**
-   * A target on one view of a breast puts the lesion at the same distance from the nipple on the
-   * other view: draw that arc there, on the chest wall side, and mark the nipples involved.
-   */
-  private triangulation(): Pick<Marks, 'arcs' | 'nipples'> {
-    const views = this.study().views;
-    const arcs: Marks['arcs'][number][] = [];
-    const nipples: Point[] = [];
-    for (const [i, target] of this.latestTargets()) {
-      const j = views.findIndex(
-        (v) => v.laterality === views[i].laterality && v.position !== views[i].position,
-      );
-      const center = j >= 0 && this.toScreen({ view: j, ...views[j].nipple });
-      if (!center) continue;
-      const radius = Math.hypot(target.x - views[i].nipple.x, target.y - views[i].nipple.y);
-      arcs.push({
-        center,
-        radius: radius * this.cameras()[j].transform.sx,
-        toward: views[j].laterality === 'R' ? 1 : -1,
-      });
-      nipples.push(center, this.toScreen({ view: i, ...views[i].nipple })!);
-    }
-    return { arcs, nipples };
-  }
-
-  /** The last confirmed target of each view. */
-  private latestTargets(): Map<number, ImagePoint> {
-    return new Map(this.aim.targets.map((target) => [target.view, target]));
   }
 
   /** Confirm the proposed target and, once both views of its breast have one, locate the lesion. */
@@ -636,25 +581,8 @@ export class Reading {
       return;
     }
     const views = this.study().views;
-    const side = views[last.view].laterality;
-    const [cc, mlo] = (['CC', 'MLO'] as const).map((position) =>
-      views.findIndex((v) => v.laterality === side && v.position === position),
-    );
-    const targets = this.latestTargets();
-    if (!targets.has(cc) || !targets.has(mlo)) return;
-    const { laterality, nipple, crop } = views[cc];
-    const at = locate(
-      laterality,
-      {
-        lesion: targets.get(cc)!,
-        nipple,
-        chestWall: laterality === 'R' ? crop.x + crop.width : crop.x,
-      },
-      { lesion: targets.get(mlo)!, nipple: views[mlo].nipple },
-    );
-    this.report.set(
-      `${laterality === 'R' ? 'Right' : 'Left'} breast · ${at.clock} o’clock · ${at.quadrant} quadrant · ${at.third} third · ${Math.round(at.distance)} px from the nipple`,
-    );
+    const text = report(views, latest(this.aim.targets), views[last.view].laterality);
+    if (text) this.report.set(text);
   }
 
   /** End a contrast or depth trial. */
@@ -682,111 +610,13 @@ export class Reading {
   private reference(): Voi | undefined {
     const trial = this.trial();
     const info = trial && this.panes()[trial.view].info;
-    if (trial?.task !== 'contrast' || !info) return undefined;
-    const voi = defaultVoi(info);
-    return { ...voi, center: voi.center + trial.shift * voi.width, width: voi.width * trial.scale };
-  }
-
-  /** In a contrast trial, the line between the reader's half of the view and the reference. */
-  private divider(): Marks['lines'] {
-    const trial = this.trial();
-    const cell = trial?.task === 'contrast' && this.cameras()[trial.view]?.placement.cell;
-    if (!cell) return [];
-    const y = cell.y + cell.height / 2;
-    // Short of the edges, where the rail and its frame number are.
-    return [{ from: { x: cell.x + 40, y }, to: { x: cell.x + cell.width - 40, y } }];
-  }
-
-  private goal(): Point | undefined {
-    const trial = this.trial();
-    return trial && trial.task !== 'contrast' ? this.toScreen(trial) : undefined;
-  }
-
-  /** The part of a pane's stored frame on screen, or undefined when the view is hidden. */
-  private visible(pane: Pane, camera: Camera): Box | undefined {
-    const { cell } = camera.placement;
-    const t = camera.transform;
-    if (!cell.width || !pane.info) return undefined;
-    const corners = [
-      { x: (cell.x - t.tx) / t.sx, y: (cell.y - t.ty) / t.sy },
-      { x: (cell.x + cell.width - t.tx) / t.sx, y: (cell.y + cell.height - t.ty) / t.sy },
-    ].map((p) => toStored(p, pane.view.rotate180, pane.info!));
-    const [x0, x1] = [corners[0].x, corners[1].x].sort((a, b) => a - b);
-    const [y0, y1] = [corners[0].y, corners[1].y].sort((a, b) => a - b);
-    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-  }
-
-  /** Screen boxes over the breast not yet seen at full resolution. */
-  private unseen(): Box[] {
-    const cameras = this.cameras();
-    return this.panes().flatMap((pane, i) => {
-      const coverage = pane.coverage;
-      if (!coverage || !pane.info || !cameras[i]?.placement.cell.width) return [];
-      const boxes: Box[] = [];
-      for (let by = 0; by < coverage.rows; by++) {
-        for (let bx = 0; bx < coverage.columns; bx++) {
-          const k = by * coverage.columns + bx;
-          if (!coverage.tissue[k] || coverage.seen[k]) continue;
-          const corner = toStored({ x: bx * BLOCK, y: by * BLOCK }, pane.view.rotate180, pane.info);
-          const x = pane.view.rotate180 ? corner.x - BLOCK : corner.x;
-          const y = pane.view.rotate180 ? corner.y - BLOCK : corner.y;
-          const box = this.toScreenBox(i, { x, y, width: BLOCK, height: BLOCK });
-          if (box) boxes.push(box);
-        }
-      }
-      return boxes;
-    });
-  }
-
-  /** "RMLO 34 % · … seen at full resolution · breast fills 41 % of the screen". */
-  private describeCoverage(): string {
-    const cameras = this.cameras();
-    const { width, height } = this.area();
-    let tissue = 0;
-    const views = this.panes().flatMap((pane, i) => {
-      const visible = cameras[i] && this.visible(pane, cameras[i]);
-      if (!pane.coverage || !visible) return [];
-      tissue += pane.coverage.tissueIn(visible) * (BLOCK * cameras[i].transform.sx) ** 2;
-      return `${pane.view.view.toUpperCase()} ${Math.round(pane.coverage.fraction * 100)} %`;
-    });
-    const share = Math.min(100, Math.round((tissue / (width * height)) * 100));
-    return `${views.join(' · ')} seen at full resolution · breast fills about ${share} % of the screen`;
-  }
-
-  /** A view's slice rail, along the edge of its cell away from the chest wall. */
-  private rail(pane: Pane, index: number): Rail | undefined {
-    const cell = this.cameras()[index]?.placement.cell;
-    if (!cell?.width || !pane.stack || !pane.texture) return undefined;
-    const outerLeft = pane.view.laterality === 'R';
-    return {
-      x: outerLeft ? cell.x + 16 : cell.x + cell.width - 16,
-      inward: outerLeft ? 1 : -1,
-      top: cell.y + 44,
-      bottom: cell.y + cell.height - 44,
-      frames: pane.stack.length,
-      position: pane.slice.value,
-      slab: pane.slab,
-      loaded: pane.stack.decoded,
-      findings: this.findings() ? pane.view.findings.map((f) => f.slice) : [],
-    };
-  }
-
-  private railAt(point: Point): number {
-    return this.panes().findIndex((pane, i) => {
-      const rail = this.rail(pane, i);
-      return (
-        rail !== undefined &&
-        Math.abs(point.x - rail.x) < 18 &&
-        point.y > rail.top - 12 &&
-        point.y < rail.bottom + 12
-      );
-    });
+    return trial?.task === 'contrast' && info ? referenceWindow(info, trial) : undefined;
   }
 
   private scrub(point: Point, time: number): void {
     const pane = this.panes()[this.scrubbing];
-    const rail = pane && this.rail(pane, this.scrubbing);
-    if (!rail) return;
+    const rail = this.scene.rail(this.scrubbing);
+    if (!pane || !rail) return;
     this.reading = this.scrubbing;
     pane.scrub(((point.y - rail.top) / (rail.bottom - rail.top)) * (rail.frames - 1), time);
   }
@@ -799,7 +629,7 @@ export class Reading {
 
   /** Jump to the frame where the tapped tissue is sharpest. */
   private focusAt(screen: Point): void {
-    const point = this.locate(screen);
+    const point = this.scene.locate(screen);
     const pane = point && this.panes()[point.view];
     const focus = pane && pane.focusAt(point.x, point.y);
     if (!pane || !focus) return;
@@ -811,17 +641,6 @@ export class Reading {
       text: `Frame ${focus.slice + 1} · ${sure} % sure`,
       time: performance.now(),
     };
-  }
-
-  /** The center of the closest Duke box in the target's view, and its distance in pixels. */
-  private nearestFinding(target: ImagePoint): { to: Point; px: number } | undefined {
-    const view = this.study().views[target.view];
-    const [best] = view.findings
-      .map((f) => ({ x: f.x + f.width / 2, y: f.y + f.height / 2 }))
-      .map((c) => ({ c, px: Math.hypot(c.x - target.x, c.y - target.y) }))
-      .sort((a, b) => a.px - b.px);
-    const to = best && this.toScreen({ view: target.view, ...best.c });
-    return to && { to, px: best.px };
   }
 
   protected setWindow(window: { center: number; width: number }): void {
@@ -842,65 +661,18 @@ export class Reading {
 
   /** Fit the window to the tissue around a point of a view. */
   private fitWindow(screen: Point): void {
-    const point = this.locate(screen);
-    const pane = point && this.panes()[point.view];
-    if (!point || !pane?.pixels || !pane.info) return;
-    const { info, pixels } = pane;
-    const r = FIT_RADIUS / this.cameras()[point.view].transform.sx;
-    const { x, y } = toStored(point, pane.view.rotate180, info);
-    const [x0, y0] = [Math.max(0, Math.round(x - r)), Math.max(0, Math.round(y - r))];
-    const [x1, y1] = [
-      Math.min(info.columns, Math.round(x + r)),
-      Math.min(info.rows, Math.round(y + r)),
-    ];
-    const window = windowOf(pixels, info.columns, {
-      x: x0,
-      y: y0,
-      width: x1 - x0,
-      height: y1 - y0,
-    });
+    const window = this.scene.windowAround(screen, FIT_RADIUS);
     if (window) this.contrast.animateTo(window);
   }
 
   private hit(point: Point): Camera | undefined {
-    const camera = this.cameras().find(({ placement }) => contains(placement.cell, point));
-    if (camera) this.reading = this.cameras().indexOf(camera);
-    return camera;
-  }
-
-  /** The image point under a screen point. */
-  private locate(screen: Point): ImagePoint | undefined {
-    const cameras = this.cameras();
-    const view = cameras.findIndex(({ placement }) => contains(placement.cell, screen));
-    if (view < 0) return undefined;
-    const t = cameras[view].transform;
-    return { view, x: (screen.x - t.tx) / t.sx, y: (screen.y - t.ty) / t.sy };
-  }
-
-  private toScreen({ view, x, y }: ImagePoint): Point | undefined {
-    const t = this.cameras()[view]?.transform;
-    return t && { x: x * t.sx + t.tx, y: y * t.sy + t.ty };
-  }
-
-  private toScreenBox(view: number, box: Box): Box | undefined {
-    const corner = this.toScreen({ view, x: box.x, y: box.y });
-    const s = this.cameras()[view]?.transform.sx ?? 0;
-    return corner && { ...corner, width: box.width * s, height: box.height * s };
-  }
-
-  /** The brightest spot within `radius` screen pixels of a point, for the magnet. */
-  private snap(point: ImagePoint, radius: number): ImagePoint {
-    const pane = this.panes()[point.view];
-    if (!pane?.pixels || !pane.info) return point;
-    const stored = toStored(point, pane.view.rotate180, pane.info);
-    const r = radius / this.cameras()[point.view].transform.sx;
-    const { columns, rows } = pane.info;
-    const spot = brightest(pane.pixels, columns, rows, stored.x, stored.y, r);
-    return { view: point.view, ...toStored(spot, pane.view.rotate180, pane.info) };
+    const view = this.scene.at(point);
+    if (view >= 0) this.reading = view;
+    return this.cameras()[view];
   }
 
   private onProposal(screen: Point): boolean {
-    const proposal = this.aim.proposal && this.toScreen(this.aim.proposal);
+    const proposal = this.aim.proposal && this.scene.toScreen(this.aim.proposal);
     return !!proposal && Math.hypot(proposal.x - screen.x, proposal.y - screen.y) < PROPOSAL_REACH;
   }
 
@@ -976,8 +748,4 @@ export class Reading {
       if (!stale()) this.error.set(`Could not show ${view.view.toUpperCase()}: ${error}`);
     }
   }
-}
-
-function contains({ x, y, width, height }: Box, p: Point): boolean {
-  return p.x >= x && p.x < x + width && p.y >= y && p.y < y + height;
 }

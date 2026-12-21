@@ -23,7 +23,7 @@ import { Gestures } from '../motion/gestures';
 import { listenTo } from '../motion/pointers';
 import { Area } from '../reading/layout';
 import { windowOf } from '../reading/stats';
-import { rotate } from '../reading/orientation';
+import { rotate, toStored } from '../reading/orientation';
 import { Loop } from '../render/loop';
 import { loupe } from '../render/loupe';
 import { Marks, Overlay } from '../render/overlay';
@@ -50,6 +50,9 @@ const NAMES = ['−15°', '+15°'];
           {{ view.view.toUpperCase() }}
         </button>
       }
+      <button type="button" class="export" [disabled]="!result() || !source()" (click)="export()">
+        Export DICOM SR
+      </button>
     </nav>
     <div class="body">
       <div class="stage" #stage>
@@ -98,6 +101,14 @@ const NAMES = ['−15°', '+15°'];
       color: var(--muted);
       font: inherit;
       font-size: 13px;
+    }
+    .export {
+      margin-left: auto;
+      color: var(--ink);
+    }
+    .export:disabled {
+      color: var(--muted);
+      opacity: 0.5;
     }
     button[aria-pressed='true'] {
       background: var(--line);
@@ -199,6 +210,8 @@ export class Biopsy {
   private readonly view = computed(() => this.study().views[this.selected()]);
   private readonly area = signal<Area>({ width: 0, height: 0 });
   private readonly info = signal<ImageInfo | undefined>(undefined);
+  /** The tomosynthesis image the target belongs to, for the report. */
+  protected readonly source = signal<ImageInfo | undefined>(undefined);
   private textures: ImageTexture[] = [];
   protected readonly names = NAMES;
   protected readonly abs = Math.abs;
@@ -301,7 +314,9 @@ export class Biopsy {
       this.aim.targets = [];
       this.targets.set(0);
       this.result.set(undefined);
+      this.source.set(undefined);
       this.load(view.stereo.file, () => stale);
+      openImage(this.dataset.url + view.file).then((image) => stale || this.source.set(image.info));
     });
 
     effect(() => {
@@ -416,6 +431,22 @@ export class Biopsy {
   private onProposal(screen: Point): boolean {
     const proposal = this.aim.proposal && this.toScreen(this.aim.proposal);
     return !!proposal && Math.hypot(proposal.x - screen.x, proposal.y - screen.y) < 32;
+  }
+
+  /** Save the target as a DICOM structured report, on the frame of the tomosynthesis at its height. */
+  protected async export(): Promise<void> {
+    const [result, source] = [this.result(), this.source()];
+    if (!result || !source) return;
+    const { targetReport } = await import('./report');
+    const view = this.view();
+    const { x, y } = toStored(result, view.rotate180, source);
+    const frame = Math.min(source.frames - 1, Math.max(0, Math.round(result.frames)));
+    const report = targetReport(source, { x, y, frame, millimetres: result.millimetres });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([report], { type: 'application/dicom' }));
+    link.download = `${this.study().id}-${view.view}-target.dcm`;
+    link.click();
+    URL.revokeObjectURL(link.href);
   }
 
   /** Keep one target per image; with both, work out the height and compare it with Duke. */

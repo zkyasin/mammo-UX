@@ -34,7 +34,7 @@ describe('App', () => {
       .flush({ studies });
     await fixture.whenStable();
 
-    const buttons = [...root.querySelectorAll('nav button')];
+    const buttons = [...root.querySelectorAll('nav[aria-label="Studies"] button')];
     expect(buttons.map((b) => b.textContent?.trim())).toEqual(['DBT-S1', 'DBT-S2']);
     expect(buttons.map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
     expect(root.querySelector('app-reading canvas')?.getAttribute('aria-label')).toBe(

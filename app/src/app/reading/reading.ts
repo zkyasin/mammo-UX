@@ -8,6 +8,8 @@ import {
   inject,
   input,
   linkedSignal,
+  model,
+  output,
   signal,
   untracked,
   viewChild,
@@ -35,6 +37,23 @@ import { Pane } from './pane';
 import { BLOCK, Coverage } from './coverage';
 import { brightest, histogram, windowOf } from './stats';
 import { Arrangement, Toolbar } from './toolbar';
+
+/** A point to aim at in a lab trial, in image pixels of one view. */
+export interface Trial {
+  readonly id: number;
+  readonly view: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+/** Where a trial's target was placed, and when the trial's first touch and confirmation came. */
+export interface Aimed {
+  readonly view: number;
+  readonly x: number;
+  readonly y: number;
+  readonly start: number;
+  readonly end: number;
+}
 
 /** A fitted window looks at the tissue within this distance of the fingers, in CSS pixels. */
 const FIT_RADIUS = 40;
@@ -101,27 +120,29 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
         <p class="status">{{ message }}</p>
       } @else if (ready().length < study().views.length) {
         <p class="status">Loading {{ study().id }}</p>
-      } @else {
+      } @else if (!trial()) {
         <p class="status">{{ showCoverage() ? coverageText() : hint() }}</p>
       }
       @if (report(); as text) {
         <p class="report">{{ text }}</p>
       }
     </div>
-    <app-toolbar
-      [voi]="voi()"
-      [counts]="counts()"
-      [max]="max()"
-      [(arrangement)]="arrangement"
-      [(contrast)]="contrastVariant"
-      [(aim)]="aimVariant"
-      [(magnet)]="magnet"
-      [(findings)]="findings"
-      [(coverage)]="showCoverage"
-      (voiChange)="setWindow($event)"
-      (restore)="resetWindow()"
-      (thumb)="gestures.thumb = $event"
-    />
+    @if (!trial()) {
+      <app-toolbar
+        [voi]="voi()"
+        [counts]="counts()"
+        [max]="max()"
+        [(arrangement)]="arrangement"
+        [(contrast)]="contrastVariant"
+        [(aim)]="aimVariant"
+        [(magnet)]="magnet"
+        [(findings)]="findings"
+        [(coverage)]="showCoverage"
+        (voiChange)="setWindow($event)"
+        (restore)="resetWindow()"
+        (thumb)="gestures.thumb = $event"
+      />
+    }
   `,
   styles: `
     :host {
@@ -191,6 +212,11 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
 })
 export class Reading {
   readonly study = input.required<Study>();
+  /** In the lab: the point to aim at, which also shows its view alone and hides the toolbar. */
+  readonly trial = input<Trial>();
+  readonly aimed = output<Aimed>();
+  readonly aimVariant = model<AimVariant>('loupe');
+  readonly magnet = model(false);
 
   private readonly dataset = inject(Dataset);
   private readonly decoder = inject(Decoder);
@@ -228,6 +254,8 @@ export class Reading {
   private reading = 0;
   private scrubbing = -1;
   private note?: { point: Point; text: string; time: number };
+  /** When the current trial's first touch came. */
+  private trialStart?: number;
 
   private readonly area = signal<Area>({ width: 0, height: 0 });
   /** The panes that show an image. */
@@ -236,8 +264,6 @@ export class Reading {
   protected readonly perf = signal<{ fps: number; p95: number } | undefined>(undefined);
   protected readonly arrangement = signal<Arrangement>('all');
   protected readonly contrastVariant = signal<ContrastVariant>('slide');
-  protected readonly aimVariant = signal<AimVariant>('loupe');
-  protected readonly magnet = signal(false);
   protected readonly findings = signal(false);
   protected readonly showCoverage = signal(false);
   /** Coverage of each view and the screen's share of breast, while coverage shows. */
@@ -252,6 +278,8 @@ export class Reading {
 
   /** The views shown: "one" is the view being read. */
   private readonly layout = computed<Layout>(() => {
+    const trial = this.trial();
+    if (trial) return trial.view;
     const arrangement = this.arrangement();
     return arrangement === 'one' ? untracked(() => this.reading) : arrangement;
   });
@@ -365,6 +393,19 @@ export class Reading {
       this.cameras();
       this.loop.invalidate();
     });
+
+    // A new trial starts from a clean slate: no target, the view fitted, the clock not started.
+    effect(() => {
+      const trial = this.trial();
+      untracked(() => {
+        this.aim.cancel();
+        this.aim.targets = [];
+        this.trialStart = undefined;
+        const camera = trial && this.cameras()[trial.view];
+        camera?.zoomTo(camera.placement.fit.sx);
+        this.loop.invalidate();
+      });
+    });
   }
 
   /** Step everything that moves, bring in new frames, then draw views, loupe and marks. */
@@ -464,6 +505,7 @@ export class Reading {
     return {
       findings: findings.filter((box) => box !== undefined),
       unseen: this.showCoverage() ? this.unseen() : [],
+      goal: this.goal(),
       ...this.triangulation(),
       rails: panes.flatMap((pane, i) => this.rail(pane, i) ?? []),
       note,
@@ -513,6 +555,9 @@ export class Reading {
     this.aim.confirm(time);
     const last = this.aim.targets.at(-1);
     if (!last) return;
+    if (this.trial()) {
+      return this.aimed.emit({ ...last, start: this.trialStart ?? time, end: time });
+    }
     const views = this.study().views;
     const side = views[last.view].laterality;
     const [cc, mlo] = (['CC', 'MLO'] as const).map((position) =>
@@ -533,6 +578,11 @@ export class Reading {
     this.report.set(
       `${laterality === 'R' ? 'Right' : 'Left'} breast · ${at.clock} o’clock · ${at.quadrant} quadrant · ${at.third} third · ${Math.round(at.distance)} px from the nipple`,
     );
+  }
+
+  private goal(): Point | undefined {
+    const trial = this.trial();
+    return trial && this.toScreen(trial);
   }
 
   /** The part of a pane's stored frame on screen, or undefined when the view is hidden. */
@@ -739,6 +789,7 @@ export class Reading {
 
   private listen(canvas: HTMLCanvasElement, destroyRef: DestroyRef): void {
     const on = listenTo(canvas, this.gestures, destroyRef, () => this.loop.invalidate());
+    on('pointerdown', (e) => (this.trialStart ??= e.timeStamp));
     on('wheel', (e) => {
       e.preventDefault();
       const camera = this.hit(at(e));

@@ -64,4 +64,12 @@ describe('Camera', () => {
     settle(camera);
     expect(camera.transform.sx).toBeCloseTo(0.4, 6);
   });
+
+  it('zooms to one pixel per device pixel even when the fitted view comes close to it', () => {
+    const camera = new Camera({ ...placement, fit: { ...placement.fit, sx: 0.45, sy: 0.45 } });
+    expect(camera.magnified).toBe(false);
+    camera.toggleOnePixel({ x: 300, y: 300 });
+    settle(camera);
+    expect(camera.transform.sx).toBeCloseTo(0.5, 6);
+  });
 });

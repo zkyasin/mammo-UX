@@ -32,6 +32,7 @@ import { locate } from './clock';
 import { Area, hang, Layout } from './layout';
 import { rotate, toStored } from './orientation';
 import { Pane } from './pane';
+import { BLOCK, Coverage } from './coverage';
 import { brightest, histogram, windowOf } from './stats';
 import { Arrangement, Toolbar } from './toolbar';
 
@@ -101,7 +102,7 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
       } @else if (ready().length < study().views.length) {
         <p class="status">Loading {{ study().id }}</p>
       } @else {
-        <p class="status">{{ hint() }}</p>
+        <p class="status">{{ showCoverage() ? coverageText() : hint() }}</p>
       }
       @if (report(); as text) {
         <p class="report">{{ text }}</p>
@@ -116,6 +117,7 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
       [(aim)]="aimVariant"
       [(magnet)]="magnet"
       [(findings)]="findings"
+      [(coverage)]="showCoverage"
       (voiChange)="setWindow($event)"
       (restore)="resetWindow()"
       (thumb)="gestures.thumb = $event"
@@ -237,6 +239,9 @@ export class Reading {
   protected readonly aimVariant = signal<AimVariant>('loupe');
   protected readonly magnet = signal(false);
   protected readonly findings = signal(false);
+  protected readonly showCoverage = signal(false);
+  /** Coverage of each view and the screen's share of breast, while coverage shows. */
+  protected readonly coverageText = signal('');
   /** Where the targets of a breast's two views say the lesion is. */
   protected readonly report = signal('');
   /** The window drawn last, for the controls. */
@@ -334,6 +339,7 @@ export class Reading {
       this.aim.variant = this.aimVariant();
       this.aim.magnet = this.magnet();
       this.findings();
+      this.showCoverage();
       this.loop.invalidate();
     });
 
@@ -374,6 +380,11 @@ export class Reading {
     this.contrast.step(dt);
     const voi = this.contrast.value;
     this.voi.set(voi);
+    panes.forEach((pane, i) => {
+      const visible = cameras[i] && this.visible(pane, cameras[i]);
+      if (visible && cameras[i].magnified) pane.coverage?.mark(visible);
+    });
+    if (this.showCoverage()) this.coverageText.set(this.describeCoverage());
 
     const layers = panes.flatMap((pane, i): Layer[] => {
       const camera = cameras[i];
@@ -438,6 +449,7 @@ export class Reading {
     this.overlay ??= new Overlay(this.overlayCanvas().nativeElement);
     pane.texture = this.renderer.upload({ width: info.columns, height: info.rows, pixels });
     pane.counts = histogram(pixels, info.columns, pane.view.crop, info.bitsStored);
+    pane.coverage = new Coverage(pixels, info.columns, info.rows);
     if (!this.ready().length) this.contrast.set(defaultVoi(info));
     this.ready.update((ready) => [...ready, pane]);
   }
@@ -451,6 +463,7 @@ export class Reading {
     const note = this.note && now - this.note.time < NOTE_TIME ? this.note : undefined;
     return {
       findings: findings.filter((box) => box !== undefined),
+      unseen: this.showCoverage() ? this.unseen() : [],
       ...this.triangulation(),
       rails: panes.flatMap((pane, i) => this.rail(pane, i) ?? []),
       note,
@@ -520,6 +533,57 @@ export class Reading {
     this.report.set(
       `${laterality === 'R' ? 'Right' : 'Left'} breast · ${at.clock} o’clock · ${at.quadrant} quadrant · ${at.third} third · ${Math.round(at.distance)} px from the nipple`,
     );
+  }
+
+  /** The part of a pane's stored frame on screen, or undefined when the view is hidden. */
+  private visible(pane: Pane, camera: Camera): Box | undefined {
+    const { cell } = camera.placement;
+    const t = camera.transform;
+    if (!cell.width || !pane.info) return undefined;
+    const corners = [
+      { x: (cell.x - t.tx) / t.sx, y: (cell.y - t.ty) / t.sy },
+      { x: (cell.x + cell.width - t.tx) / t.sx, y: (cell.y + cell.height - t.ty) / t.sy },
+    ].map((p) => toStored(p, pane.view.rotate180, pane.info!));
+    const [x0, x1] = [corners[0].x, corners[1].x].sort((a, b) => a - b);
+    const [y0, y1] = [corners[0].y, corners[1].y].sort((a, b) => a - b);
+    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  }
+
+  /** Screen boxes over the breast not yet seen at full resolution. */
+  private unseen(): Box[] {
+    const cameras = this.cameras();
+    return this.panes().flatMap((pane, i) => {
+      const coverage = pane.coverage;
+      if (!coverage || !pane.info || !cameras[i]?.placement.cell.width) return [];
+      const boxes: Box[] = [];
+      for (let by = 0; by < coverage.rows; by++) {
+        for (let bx = 0; bx < coverage.columns; bx++) {
+          const k = by * coverage.columns + bx;
+          if (!coverage.tissue[k] || coverage.seen[k]) continue;
+          const corner = toStored({ x: bx * BLOCK, y: by * BLOCK }, pane.view.rotate180, pane.info);
+          const x = pane.view.rotate180 ? corner.x - BLOCK : corner.x;
+          const y = pane.view.rotate180 ? corner.y - BLOCK : corner.y;
+          const box = this.toScreenBox(i, { x, y, width: BLOCK, height: BLOCK });
+          if (box) boxes.push(box);
+        }
+      }
+      return boxes;
+    });
+  }
+
+  /** "RMLO 34 % · … seen at full resolution · breast fills 41 % of the screen". */
+  private describeCoverage(): string {
+    const cameras = this.cameras();
+    const { width, height } = this.area();
+    let tissue = 0;
+    const views = this.panes().flatMap((pane, i) => {
+      const visible = cameras[i] && this.visible(pane, cameras[i]);
+      if (!pane.coverage || !visible) return [];
+      tissue += pane.coverage.tissueIn(visible) * (BLOCK * cameras[i].transform.sx) ** 2;
+      return `${pane.view.view.toUpperCase()} ${Math.round(pane.coverage.fraction * 100)} %`;
+    });
+    const share = Math.min(100, Math.round((tissue / (width * height)) * 100));
+    return `${views.join(' · ')} seen at full resolution · breast fills about ${share} % of the screen`;
   }
 
   /** A view's slice rail, along the edge of its cell away from the chest wall. */

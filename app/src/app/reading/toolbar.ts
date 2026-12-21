@@ -86,6 +86,9 @@ const AIM: { id: AimVariant; label: string }[] = [
     <button type="button" [attr.aria-pressed]="findings()" (click)="findings.set(!findings())">
       Findings
     </button>
+    <button type="button" [attr.aria-pressed]="coverage()" (click)="coverage.set(!coverage())">
+      Coverage
+    </button>
   `,
   styles: `
     :host {
@@ -152,6 +155,8 @@ export class Toolbar {
   readonly magnet = model.required<boolean>();
   /** Whether to show the Duke annotations. */
   readonly findings = model.required<boolean>();
+  /** Whether to show what of each breast has been seen at full resolution. */
+  readonly coverage = model.required<boolean>();
   readonly voiChange = output<{ center: number; width: number }>();
   /** Back to the window of the header. */
   readonly restore = output();

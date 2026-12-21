@@ -3,6 +3,7 @@ import { ImageInfo } from '../dicom/image';
 import { Stack } from '../dicom/stack';
 import { Spring } from '../motion/spring';
 import { ImageTexture } from '../render/renderer';
+import { Coverage } from './coverage';
 
 /** Where each block of a view is in focus: see the dataset card. */
 export interface FocusMap {
@@ -31,6 +32,8 @@ export class Pane {
   pixels?: Uint16Array;
   /** The histogram of the first frame shown. */
   counts?: Uint32Array;
+  /** What of the breast has been seen at full resolution. */
+  coverage?: Coverage;
   /** How many frames the slab averages, an odd number. */
   slab = 1;
   readonly slice = new Spring(0);

@@ -25,6 +25,7 @@ import { Loop } from '../render/loop';
 import { Marks, Overlay, Rail } from '../render/overlay';
 import { Perf } from '../render/perf';
 import { Layer, Renderer } from '../render/renderer';
+import { locate } from './clock';
 import { Area, hang, Transform } from './layout';
 import { Pane } from './pane';
 import { brightest, histogram, windowOf } from './stats';
@@ -101,6 +102,9 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
       } @else {
         <p class="status">{{ hint() }}</p>
       }
+      @if (report(); as text) {
+        <p class="report">{{ text }}</p>
+      }
     </div>
     <app-toolbar
       [voi]="voi()"
@@ -157,6 +161,19 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
       font-size: 12px;
       color: var(--muted);
     }
+    .report {
+      position: absolute;
+      bottom: 40px;
+      left: 50%;
+      translate: -50% 0;
+      margin: 0;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: var(--surface);
+      font-weight: 600;
+      white-space: nowrap;
+      pointer-events: none;
+    }
     .status {
       position: absolute;
       inset: auto 0 12px;
@@ -195,7 +212,7 @@ export class Reading {
     releaseAim: (time) => this.aim.release(time),
     cancelAim: () => this.aim.cancel(),
     onProposal: (point) => this.onProposal(point),
-    confirm: (time) => this.aim.confirm(time),
+    confirm: (time) => this.confirm(time),
     grabRail: (point) => (this.scrubbing = this.railAt(point)) >= 0,
     scrub: (point, time) => this.scrub(point, time),
     releaseScrub: (time) => this.panes()[this.scrubbing]?.release(time),
@@ -217,6 +234,8 @@ export class Reading {
   protected readonly aimVariant = signal<AimVariant>('loupe');
   protected readonly magnet = signal(false);
   protected readonly findings = signal(false);
+  /** Where the targets of a breast's two views say the lesion is. */
+  protected readonly report = signal('');
   /** The window drawn last, for the controls. */
   protected readonly voi = signal<Voi>({ center: 0, width: 1, fn: 'LINEAR' });
 
@@ -311,6 +330,7 @@ export class Reading {
         this.error.set('');
         this.aim.cancel();
         this.aim.targets = [];
+        this.report.set('');
         this.reading = 0;
         panes.forEach((pane) => this.load(pane, () => stale));
       });
@@ -415,6 +435,7 @@ export class Reading {
     const note = this.note && now - this.note.time < NOTE_TIME ? this.note : undefined;
     return {
       findings: findings.filter((box) => box !== undefined),
+      ...this.triangulation(),
       rails: panes.flatMap((pane, i) => this.rail(pane, i) ?? []),
       note,
       loupe,
@@ -426,6 +447,63 @@ export class Reading {
         error: this.findings() ? this.nearestFinding(target) : undefined,
       })),
     };
+  }
+
+  /**
+   * A target on one view of a breast puts the lesion at the same distance from the nipple on the
+   * other view: draw that arc there, on the chest wall side, and mark the nipples involved.
+   */
+  private triangulation(): Pick<Marks, 'arcs' | 'nipples'> {
+    const views = this.study().views;
+    const arcs: Marks['arcs'][number][] = [];
+    const nipples: Point[] = [];
+    for (const [i, target] of this.latestTargets()) {
+      const j = views.findIndex(
+        (v) => v.laterality === views[i].laterality && v.position !== views[i].position,
+      );
+      const center = j >= 0 && this.toScreen({ view: j, ...views[j].nipple });
+      if (!center) continue;
+      const radius = Math.hypot(target.x - views[i].nipple.x, target.y - views[i].nipple.y);
+      arcs.push({
+        center,
+        radius: radius * this.cameras()[j].transform.sx,
+        toward: views[j].laterality === 'R' ? 1 : -1,
+      });
+      nipples.push(center, this.toScreen({ view: i, ...views[i].nipple })!);
+    }
+    return { arcs, nipples };
+  }
+
+  /** The last confirmed target of each view. */
+  private latestTargets(): Map<number, ImagePoint> {
+    return new Map(this.aim.targets.map((target) => [target.view, target]));
+  }
+
+  /** Confirm the proposed target and, once both views of its breast have one, locate the lesion. */
+  private confirm(time: number): void {
+    this.aim.confirm(time);
+    const last = this.aim.targets.at(-1);
+    if (!last) return;
+    const views = this.study().views;
+    const side = views[last.view].laterality;
+    const [cc, mlo] = (['CC', 'MLO'] as const).map((position) =>
+      views.findIndex((v) => v.laterality === side && v.position === position),
+    );
+    const targets = this.latestTargets();
+    if (!targets.has(cc) || !targets.has(mlo)) return;
+    const { laterality, nipple, crop } = views[cc];
+    const at = locate(
+      laterality,
+      {
+        lesion: targets.get(cc)!,
+        nipple,
+        chestWall: laterality === 'R' ? crop.x + crop.width : crop.x,
+      },
+      { lesion: targets.get(mlo)!, nipple: views[mlo].nipple },
+    );
+    this.report.set(
+      `${laterality === 'R' ? 'Right' : 'Left'} breast · ${at.clock} o’clock · ${at.quadrant} quadrant · ${at.third} third · ${Math.round(at.distance)} px from the nipple`,
+    );
   }
 
   /** A view's slice rail, along the edge of its cell away from the chest wall. */
@@ -619,7 +697,7 @@ export class Reading {
     on('keydown', (e) => {
       if (e.key === 'p') return this.togglePerf();
       if (e.key === 'r') return this.resetWindow();
-      if (e.key === 'Enter') return this.aim.confirm(e.timeStamp);
+      if (e.key === 'Enter') return this.confirm(e.timeStamp);
       if (e.key === 'Escape') return this.aim.cancel();
       const command = KEYS[e.key];
       const cameras = this.cameras();

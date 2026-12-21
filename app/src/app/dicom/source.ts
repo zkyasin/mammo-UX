@@ -12,7 +12,7 @@ const FIRST_READ = 64 * 1024;
 const ITEM = 0xfffee000;
 
 export async function openImage(url: string, fetcher: typeof fetch = fetch): Promise<RemoteImage> {
-  const read = (offset: number, length: number) => readRange(fetcher, url, offset, length);
+  const read = rangeReader(fetcher, url);
   const { info, frames } = describe(await readGrowing(read));
   return {
     info,
@@ -47,16 +47,28 @@ function fragment(bytes: Uint8Array, range: FrameRange): Uint8Array {
   return bytes.subarray(8);
 }
 
-async function readRange(
-  fetcher: typeof fetch,
-  url: string,
-  offset: number,
-  length: number,
-): Promise<Uint8Array> {
-  const response = await fetcher(url, {
-    headers: { Range: `bytes=${offset}-${offset + length - 1}` },
-  });
-  if (!response.ok) throw new Error(`${response.status} ${response.statusText} for ${url}`);
+/**
+ * Reads byte ranges of a file. A server may redirect to a signed address that stays valid for a
+ * while, as Hugging Face does to its CDN: later reads go there directly, which saves the redirect,
+ * until that address is refused and the file's own address gives a new one.
+ */
+function rangeReader(fetcher: typeof fetch, url: string) {
+  let direct = url;
+  return async (offset: number, length: number): Promise<Uint8Array> => {
+    const init = { headers: { Range: `bytes=${offset}-${offset + length - 1}` } };
+    if (direct !== url) {
+      const response = await fetcher(direct, init).catch(() => undefined);
+      if (response?.ok) return body(response, offset, length);
+      direct = url;
+    }
+    const response = await fetcher(url, init);
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText} for ${url}`);
+    if (response.redirected) direct = response.url;
+    return body(response, offset, length);
+  };
+}
+
+async function body(response: Response, offset: number, length: number): Promise<Uint8Array> {
   const bytes = new Uint8Array(await response.arrayBuffer());
   // A server that ignores the range sends the whole file.
   return response.status === 206 ? bytes : bytes.subarray(offset, offset + length);

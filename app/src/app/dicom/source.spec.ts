@@ -32,6 +32,31 @@ describe('openImage', () => {
     expect(preview.pixels).toEqual((await decodeHTJ2K(whole, 1)).pixels);
   });
 
+  it('reads from the address it was redirected to, until that address is refused', async () => {
+    const asked: string[] = [];
+    const refused = new Set<string>();
+    let redirects = 0;
+    const cdn: typeof fetch = async (input, init) => {
+      const target = String(input);
+      asked.push(target);
+      if (refused.has(target)) return new Response(null, { status: 403 });
+      const response = await server(input, init);
+      if (target !== 'fixture.dcm') return response;
+      return Object.defineProperties(response, {
+        redirected: { value: true },
+        url: { value: `signed-${redirects++}` },
+      });
+    };
+    const image = await openImage('fixture.dcm', cdn);
+    await image.frame(0);
+    refused.add('signed-0');
+    const frame = await decodeHTJ2K(await image.frame(1));
+    await image.frame(2);
+    expect(asked).toEqual(['fixture.dcm', 'signed-0', 'signed-0', 'fixture.dcm', 'signed-1']);
+    const size = image.info.rows * image.info.columns;
+    expect(frame.pixels).toEqual(new Uint16Array(reference.slice().buffer, size * 2, size));
+  });
+
   it('works with a server that ignores ranges', async () => {
     const whole: typeof fetch = async () => new Response(fixture.slice());
     const image = await openImage('fixture.dcm', whole);

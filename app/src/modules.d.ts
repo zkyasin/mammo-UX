@@ -33,3 +33,20 @@ declare module '*.u16' {
   const bytes: Uint8Array;
   export default bytes;
 }
+
+/** The part of dcmjs used to write a structured report. */
+declare module 'dcmjs' {
+  type Dataset = Record<string, unknown>;
+  const dcmjs: {
+    data: {
+      DicomMetaDictionary: {
+        uid(): string;
+        denaturalizeDataset(dataset: Dataset): Dataset;
+        naturalizeDataset(dataset: Dataset): Dataset;
+      };
+      DicomDict: new (meta: Dataset) => { dict: Dataset; write(): ArrayBuffer };
+      DicomMessage: { readFile(buffer: ArrayBuffer): { dict: Dataset } };
+    };
+  };
+  export default dcmjs;
+}

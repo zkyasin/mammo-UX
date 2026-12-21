@@ -27,7 +27,7 @@
             ],
             "styles": ["src/styles.css"],
             "webWorkerTsConfig": "tsconfig.worker.json",
-            "allowedCommonJsDependencies": ["@cornerstonejs/codec-openjph"],
+            "allowedCommonJsDependencies": ["@cornerstonejs/codec-openjph", "loglevel"],
             "externalDependencies": ["fs", "path"],
             "loader": {
               ".wasm": "binary",

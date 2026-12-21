@@ -10,6 +10,14 @@ const CONTRAST: { id: ContrastVariant; label: string }[] = [
   { id: 'thumb', label: 'Thumb' },
   { id: 'tap', label: 'Tap' },
 ];
+/** Which views to show: all four, a projection's pair, or the view being read. */
+export type Arrangement = 'all' | 'MLO' | 'CC' | 'one';
+const ARRANGEMENTS: { id: Arrangement; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'MLO', label: 'MLO' },
+  { id: 'CC', label: 'CC' },
+  { id: 'one', label: 'One' },
+];
 const AIM: { id: AimVariant; label: string }[] = [
   { id: 'loupe', label: 'Loupe' },
   { id: 'direct', label: 'Direct' },
@@ -40,6 +48,18 @@ const AIM: { id: AimVariant; label: string }[] = [
     <output>L {{ round(voi().center) }} · W {{ round(voi().width) }}</output>
     <button type="button" (click)="restore.emit()">Reset</button>
     <span class="spacer"></span>
+    <div role="group" aria-label="Layout">
+      <span class="name">Show</span>
+      @for (v of arrangements; track v.id) {
+        <button
+          type="button"
+          [attr.aria-pressed]="arrangement() === v.id"
+          (click)="arrangement.set(v.id)"
+        >
+          {{ v.label }}
+        </button>
+      }
+    </div>
     <div role="group" aria-label="Contrast gesture">
       <span class="name">Contrast</span>
       @for (v of contrasts; track v.id) {
@@ -126,6 +146,7 @@ export class Toolbar {
   readonly voi = input.required<Voi>();
   readonly counts = input.required<Uint32Array>();
   readonly max = input.required<number>();
+  readonly arrangement = model.required<Arrangement>();
   readonly contrast = model.required<ContrastVariant>();
   readonly aim = model.required<AimVariant>();
   readonly magnet = model.required<boolean>();
@@ -137,6 +158,7 @@ export class Toolbar {
   /** Whether the thumb holds the button, for the thumb variant. */
   readonly thumb = output<boolean>();
 
+  protected readonly arrangements = ARRANGEMENTS;
   protected readonly contrasts = CONTRAST;
   protected readonly aims = AIM;
   protected readonly round = Math.round;

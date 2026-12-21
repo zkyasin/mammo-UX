@@ -32,7 +32,9 @@ the lesion on one image, then on the other, where the aim is held on the line th
 on. The sideways gap gives its height above the detector, compared with the Duke central slice.
 A 3D view shows the approach: the compressed breast (thickness from the header) on the detector,
 the paddle open over the target, the needle, and the margin left between its tip, once fired, and
-the detector. The pair is computed from the tomosynthesis frames, in an assumed geometry described
+the detector. The target exports as a DICOM Comprehensive SR: its height, and a point on the
+tomosynthesis frame at that height, referenced by instance and frame. The pair is computed from the
+tomosynthesis frames, in an assumed geometry described
 in the dataset card.
 
 The location assumes the usual display: lateral side up on the CC, superior side up on the MLO.

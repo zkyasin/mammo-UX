@@ -13,6 +13,10 @@ export interface Voi {
 /** What the viewer needs to know about a grayscale multi-frame image. */
 export interface ImageInfo {
   readonly sopInstanceUid: string;
+  readonly sopClassUid: string;
+  readonly studyInstanceUid: string;
+  readonly patientId: string;
+  readonly patientName: string;
   readonly rows: number;
   readonly columns: number;
   readonly frames: number;
@@ -38,7 +42,11 @@ const HTJ2K = new Set([
 ]);
 
 const T = {
+  sopClassUid: 0x00080016,
   sopInstanceUid: 0x00080018,
+  patientName: 0x00100010,
+  patientId: 0x00100020,
+  studyInstanceUid: 0x0020000d,
   samplesPerPixel: 0x00280002,
   photometric: 0x00280004,
   frames: 0x00280008,
@@ -91,6 +99,10 @@ export function describe({ dataSet: ds, transferSyntax, fragments }: Header): {
   return {
     info: {
       sopInstanceUid: ds.text(T.sopInstanceUid) ?? '',
+      sopClassUid: ds.text(T.sopClassUid) ?? '',
+      studyInstanceUid: ds.text(T.studyInstanceUid) ?? '',
+      patientId: ds.text(T.patientId) ?? '',
+      patientName: ds.text(T.patientName) ?? '',
       rows: ds.number(T.rows) ?? 0,
       columns: ds.number(T.columns) ?? 0,
       frames,

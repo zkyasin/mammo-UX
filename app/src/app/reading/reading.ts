@@ -7,6 +7,7 @@ import {
   ElementRef,
   inject,
   input,
+  linkedSignal,
   signal,
   untracked,
   viewChild,
@@ -28,11 +29,11 @@ import { Marks, Overlay, Rail } from '../render/overlay';
 import { Perf } from '../render/perf';
 import { Layer, Renderer } from '../render/renderer';
 import { locate } from './clock';
-import { Area, hang } from './layout';
+import { Area, hang, Layout } from './layout';
 import { rotate, toStored } from './orientation';
 import { Pane } from './pane';
 import { brightest, histogram, windowOf } from './stats';
-import { Toolbar } from './toolbar';
+import { Arrangement, Toolbar } from './toolbar';
 
 /** A fitted window looks at the tissue within this distance of the fingers, in CSS pixels. */
 const FIT_RADIUS = 40;
@@ -110,6 +111,7 @@ const HINTS: Record<ContrastVariant | AimVariant, string> = {
       [voi]="voi()"
       [counts]="counts()"
       [max]="max()"
+      [(arrangement)]="arrangement"
       [(contrast)]="contrastVariant"
       [(aim)]="aimVariant"
       [(magnet)]="magnet"
@@ -230,6 +232,7 @@ export class Reading {
   protected readonly ready = signal<readonly Pane[]>([]);
   protected readonly error = signal('');
   protected readonly perf = signal<{ fps: number; p95: number } | undefined>(undefined);
+  protected readonly arrangement = signal<Arrangement>('all');
   protected readonly contrastVariant = signal<ContrastVariant>('slide');
   protected readonly aimVariant = signal<AimVariant>('loupe');
   protected readonly magnet = signal(false);
@@ -242,21 +245,37 @@ export class Reading {
   /** One pane per view of the study. */
   private readonly panes = computed(() => this.study().views.map((view) => new Pane(view)));
 
-  /** One camera per view, reset when the layout changes. */
-  private readonly cameras = computed(() => {
-    const views = this.study().views;
-    const area = this.area();
-    if (!area.width || !area.height) return [];
-    return hang(views, area).map(
-      ({ cell, transform }, i) =>
-        new Camera({
+  /** The views shown: "one" is the view being read. */
+  private readonly layout = computed<Layout>(() => {
+    const arrangement = this.arrangement();
+    return arrangement === 'one' ? untracked(() => this.reading) : arrangement;
+  });
+
+  /**
+   * One camera per view, reset when the area or the layout changes. On a change of layout, each
+   * view glides from where it was to its new place.
+   */
+  private readonly cameras = linkedSignal({
+    source: () => ({ views: this.study().views, area: this.area(), layout: this.layout() }),
+    computation: (
+      { views, area, layout },
+      previous?: { source: { views: unknown; layout: Layout }; value: Camera[] },
+    ) => {
+      if (!area.width || !area.height) return [];
+      const relayout = previous?.source.views === views && previous.source.layout !== layout;
+      return hang(views, area, layout).map(({ cell, transform }, i) => {
+        const camera = new Camera({
           cell,
           crop: views[i].crop,
           chestWall: views[i].laterality === 'R' ? 'right' : 'left',
           fit: transform,
           onePixel: 1 / devicePixelRatio,
-        }),
-    );
+        });
+        const before = relayout ? previous.value[i] : undefined;
+        if (before?.placement.cell.width && cell.width) camera.glideFrom(before.transform);
+        return camera;
+      });
+    },
   });
 
   /** The histogram of every view, and the range of stored values. */
@@ -275,7 +294,7 @@ export class Reading {
   protected readonly labels = computed(() =>
     this.ready().flatMap((pane) => {
       const camera = this.cameras()[this.panes().indexOf(pane)];
-      if (!camera) return [];
+      if (!camera?.placement.cell.width) return [];
       const { cell } = camera.placement;
       const right = pane.view.laterality === 'L';
       return {
@@ -506,7 +525,7 @@ export class Reading {
   /** A view's slice rail, along the edge of its cell away from the chest wall. */
   private rail(pane: Pane, index: number): Rail | undefined {
     const cell = this.cameras()[index]?.placement.cell;
-    if (!cell || !pane.stack || !pane.texture) return undefined;
+    if (!cell?.width || !pane.stack || !pane.texture) return undefined;
     const outerLeft = pane.view.laterality === 'R';
     return {
       x: outerLeft ? cell.x + 16 : cell.x + cell.width - 16,

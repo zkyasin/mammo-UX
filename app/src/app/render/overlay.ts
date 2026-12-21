@@ -28,6 +28,8 @@ export interface Marks {
     readonly toward: 1 | -1;
   }[];
   readonly nipples: readonly Point[];
+  /** Breast not yet seen at full resolution, when coverage shows. */
+  readonly unseen?: readonly Box[];
   /** Dashed guides, such as the line a lesion must lie on. */
   readonly lines?: readonly { readonly from: Point; readonly to: Point }[];
   /** A short note where the reader tapped. */
@@ -74,6 +76,10 @@ export class Overlay {
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.clearRect(0, 0, width, height);
     c.font = '600 12px "Geist Variable", system-ui, sans-serif';
+
+    // Cividis yellow: readable by every kind of colour vision, and never used for the image.
+    c.fillStyle = 'rgba(253, 231, 55, 0.28)';
+    for (const { x, y, width, height } of marks.unseen ?? []) c.fillRect(x, y, width, height);
 
     c.setLineDash([4, 4]);
     for (const box of marks.findings)

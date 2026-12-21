@@ -42,7 +42,9 @@ The location assumes the usual display: lateral side up on the CC, superior side
 The MLO is oblique, so the clock position is an estimate, as when a reader works it out from the
 films. The magnet pulls the crosshair to the
 brightest spot nearby. Findings shows the Duke lesion boxes
-and, for each confirmed target, its distance to the nearest box center. `P` shows the frame rate.
+and, for each confirmed target, its distance to the nearest box center. Coverage tints the breast not yet seen at full resolution (one image pixel per screen pixel) and
+gives, for each view, the share seen and how much of the screen the breast fills. `P` shows the
+frame rate.
 
 ## Data
 

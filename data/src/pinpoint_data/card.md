@@ -21,12 +21,19 @@ Duke Breast Cancer Screening DBT collection, apart from the encoding.
   resolution-first order (transfer syntax 1.2.840.10008.1.2.4.202), with an extended offset table so
   that a single frame can be fetched with an HTTP range request. Pixel values and all other data
   elements are identical to the source; only the encoding and the file meta information differ.
+- `<study>/<view>.focus`: where each part of the view is in focus, for jumping to the frame of a
+  structure in one touch. For each block of 16 x 16 pixels (in the orientation of the manifest),
+  one byte gives the frame where the block's neighbourhood is sharpest, row by row; a second plane
+  of the same size gives a confidence from 0 to 255. Sharpness is the energy of the Laplacian of
+  4 x 4 pixel means. On the 14 Duke lesions here, the focus at the lesion's center falls within
+  3 frames of the annotated central slice for 9, with a median gap of 2 frames.
 - `manifest.json`: for each view, what the headers do not say.
   - `view`, `laterality`, `position`: the Duke view code. Some headers carry a wrong laterality;
     the Duke tables are the reference.
   - `rotate180`: whether the frames must be rotated by 180 degrees so that a right breast meets the
     right edge of the image and a left breast the left edge, as in the Duke reference code.
   - `crop`: the smallest box holding the breast in every frame, after that rotation.
+  - `focus`: the focus map's file, block size and size in blocks.
   - `findings`: the Duke boxes of biopsied lesions, on the central slice of each lesion, in the same
     coordinates. `distortion` marks architectural distortions.
 

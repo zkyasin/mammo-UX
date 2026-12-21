@@ -15,7 +15,7 @@ SOURCE = {
 
 
 def view_entry(
-    view: View, file: str, rotate: bool, crop: Box, boxes: pd.DataFrame
+    view: View, file: str, rotate: bool, crop: Box, focus: dict[str, Any], boxes: pd.DataFrame
 ) -> dict[str, Any]:
     """Coordinates follow Duke: whole frame, after the 180-degree rotation when `rotate` is set."""
     own = boxes[(boxes.StudyUID == view.study) & (boxes.View == view.code)]
@@ -26,6 +26,7 @@ def view_entry(
         "file": file,
         "rotate180": rotate,
         "crop": crop._asdict(),
+        "focus": focus,
         "findings": [
             {
                 "slice": int(b["Slice"]),
